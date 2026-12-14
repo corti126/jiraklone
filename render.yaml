@@ -1,0 +1,26 @@
+# Blueprint de Render: API Express (apps/api). Los secretos (sync: false) se cargan a mano
+# en el Dashboard de Render; nunca en este archivo.
+# Las migraciones NO se ejecutan aquí (ni en build ni en start): ver docs/MIGRACIONES-FLUJO-OFFLINE.md §7.
+services:
+  - type: web
+    name: jiraklone-api
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm ci --include=dev && npm run build -w @taskflow/api
+    startCommand: npm run start -w @taskflow/api
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: SUPABASE_PROJECT_REF
+        value: sppvxfdocxfyqznbvhss
+      # Rol taskflow_api (solo DML). Nunca postgres ni service_role.
+      - key: DATABASE_URL
+        sync: false
+      # URL pública de Vercel (sin barra final); varias separadas por coma.
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false

@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+.next/
+out/
+build/
+*.tsbuildinfo
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# IDE / Editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Testing
+coverage/
+.nyc_output/
+
+# Misc
+.DS_Store
+.sass-cache/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS
+Thumbs.db
+ehthumbs.db
+
+# Temporary
+tmp/
+temp/
+
+# Notas locales de OpenCode
+.opencode/
+
+# Vercel CLI
+.vercel/

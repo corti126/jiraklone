@@ -1,0 +1,360 @@
+// TaskFlow - Prisma Schema Completo (Fase 2)
+// Prisma Client v7 compatible - sin migraciones (modo lectura auditada)
+// Basado en ESQUEMA_DATABASE.md - 12 entidades con relaciones
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ==========================================
+// CAPA 1: AUTENTICACIÓN Y PERFILES
+// ==========================================
+
+/// Modelo profile - Extensión de usuarios Supabase (lectura solo)
+model Profile {
+  id           String    @id                                   // UUID desde auth.users
+  email        String    @unique                               // Email único
+  full_name    String?                                        // Nombre completo
+  avatar_url   String?                                         // URL de avatar
+  role_base    String    @default("user")                      // admin, user, viewer
+  
+  /// Campos opuestos para relaciones bidireccionales (sin FK, solo lectura)
+  workspaces    Workspace[]                                      @relation("WorkspaceCreatedBy") // Opposite of Workspace.creator
+  issues        Issue[]                                          @relation("IssueHasIssues")   // Opposite de Issue.createdBy y Profile.issues
+  comments      IssueComment[]                                   @relation("ProfileIsAuthorOf") // Opposite de IssueComment.author
+  activityLogs  ActivityLog[]                                    @relation("ActivityHasActor")  // Opposite de ActivityLog.actor
+  notifications Notification[]                                   @relation("NotificationHasUser") // Opposite de Notification.user
+  members       WorkspaceMember[]                                 @relation("WorkspaceMemberHasUser") // Oppuesto de WorkspaceMember.user
+  projects      Project[]                                          @relation("ProjectCreatedBy")   // Oppuesto de Project.created_by (todos los proyectos)
+  issues_by     Issue[]                                            @relation("IssueCreatedBy")   // Oppuesto de Issue.createdBy (issues creados por este perfil)
+  
+  /// Campo opuesto para WorkspaceInvitation.invited_by - acceso a invitaciones donde el perfil es el invitador
+  invited_by_invitations  WorkspaceInvitation[]                 @relation("WorkspaceMemberHasInvitedBy") // Oppuesto de WorkspaceInvitation.invited_by
+  
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  
+  @@map("profile")
+}
+
+// ==========================================
+// CAPA 2: ESTRUCTURA ORGANIZACIONAL (MULTI-TENANCY)
+// ==========================================
+
+/// Modelo workspace - Contenedor principal de tenancy completo
+model Workspace {
+  id             String   @id @default(cuid())
+  name           String                                     // Nombre del workspace
+  slug           String   @unique                            // URL amigable
+  icon_url       String?
+  theme_color    String?                                      // blue, green, purple
+  
+  settings       Json                           // Configuración flexible JSONB
+  is_active      Boolean  @default(true)
+  
+  /// Relaciones bidireccionales - ambos lados necesitan @relation definido con el mismo nombre
+  creator        Profile?          @relation("WorkspaceCreatedBy", fields: [creatorId], references: [id])
+  creatorId      String?             // FK al creador
+  
+  members        WorkspaceMember[] @relation("WorkspaceMembers")
+  projects       Project[]           @relation("WorkspaceHasProjects")
+  
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  
+  /// Acceso a invitaciones - no definir @relation para one-to-many simple, usar filtrado por workspace_id
+  // invitations WorkspaceInvitation[]  @relation("WorkspaceHasInvitations")
+  
+  @@map("workspace")
+}
+
+/// Modelo workspace_member - Miembros con roles granulares
+model WorkspaceMember {
+  id                String   @id @default(cuid())
+  workspace_id      String                                     // FK a workspace
+  user_id           String                                      // FK a profile.id
+  
+  role              String                                     // owner, admin, member, guest
+  permissions       Json                           // Permisos adicionales JSONB
+  
+  is_active         Boolean  @default(true)
+  joined_at         DateTime  @default(now())
+  
+  /// Relación principal hacia workspace - solo aquí campos de relación en lado con FK
+  workspace   Workspace      @relation("WorkspaceMembers", fields: [workspace_id], references: [id])
+  
+  user        Profile                @relation("WorkspaceMemberHasUser", fields: [user_id], references: [id])
+  
+  @@map("workspace_member")
+}
+
+// ==========================================
+// CAPA 3: PROYECTOS
+// ==========================================
+
+/// Modelo project - Proyectos dentro del workspace
+model Project {
+  id             String   @id @default(cuid())
+  
+  /// Relaciones de tenancy y workflow
+  workspace_id   String                                        // FK a workspace
+  status_id      String?                                        // FK opcional a project_status (por defecto)
+  parent_project String?                                         // Para subproyectos (opcional)
+  
+  /// Información básica
+  name           String                                     // Nombre del proyecto
+  slug           String?                                        // Único por workspace
+  description    String?
+  icon_url       String?
+  
+  /// Configuración de workflow JSONB
+  workflow_schema Json                           // Definición de estados personalizados
+  settings       Json                              // Configuración adicional
+  
+  is_active      Boolean  @default(true)
+  archived_at    DateTime?
+  
+  /// Relaciones con opuestos definidos abajo - solo en lado con FK fields/references
+  workspace      Workspace        @relation("WorkspaceHasProjects", fields: [workspace_id], references: [id])
+  created_by     Profile?          @relation("ProjectCreatedBy", fields: [created_by_id], references: [id])
+  created_by_id  String?             // FK opcional al creador
+  
+  statuses       ProjectStatus[]   @relation("WorkspacesHasProjectStatuses")
+  issues         Issue[]            @relation("ProjectHasIssues")
+  
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  
+  @@map("project")
+}
+
+/// Modelo project_status - Estados de workflow específicos del proyecto
+model ProjectStatus {
+  id           String   @id @default(cuid())
+  
+  /// Relación con proyecto - solo aquí campos de relación en lado con FK
+  project_id   String                                     // FK a project
+  
+  /// Configuración del estado
+  name         String                                     // 'To Do', 'In Progress', etc.
+  display_name String?                                       // Nombre amigable para UI
+  color        String?                                      // '#FF0000', etc.
+  position     Int       @default(0)                        // Orden de visualización
+  is_default   Boolean  @default(false)                      // Primer estado por defecto
+  
+  /// Relación inversa hacia project - array side, solo @relation sin fields/references
+  project      Project          @relation("WorkspacesHasProjectStatuses", fields: [project_id], references: [id])
+  
+  /// Campo opuesto para Issue.status - todos los issues de este estado dentro de un proyecto
+  statuses     Issue[]           @relation("IssueHasStatus") // Opposite of Issue.status
+  
+  @@index([project_id, position])
+  
+  @@map("project_status")
+}
+
+// ==========================================
+// CAPA 4: TAREAS/ISSUES
+// ==========================================
+
+/// Modelo issue - Tareas/issues con workflow personalizado
+model Issue {
+  id            String   @id @default(cuid())
+  
+  /// Relaciones de tenancy y workflow
+  project_id    String                                  // FK obligatorio a project
+  status_id     String?                                   // FK opcional a project_status
+  
+  /// Auto-referencial: subtasks (padre-opuesto en mismo modelo)
+  parent_issue_id String?                                 // FK a otro issue (subtask)
+  epic_id       String?                                    // Epic relacionado (opcional)
+  
+  /// Información del issue
+  title         String                                     // Título del issue
+  description   String?                                    // Descripción detallada
+  
+  assignee_id   String?                                  // FK opcional a profile.id
+  resolved_at   DateTime?
+  
+  priority      String   @default("medium")                // low, medium, high, urgent
+  
+  story_point   Int                                          // Estación de historia (>= 0)
+  
+  is_active     Boolean  @default(true)
+  created_by_id String?                                      // FK opcional a profile.id
+  
+  /// Relaciones con opuestos definidos abajo - solo en lado con FK fields/references
+  project       Project                                    @relation("ProjectHasIssues", fields: [project_id], references: [id])
+  status        ProjectStatus?                             @relation("IssueHasStatus", fields: [status_id], references: [id])
+  comments      IssueComment[]                              @relation("IssueHasComments") // Comentarios del issue (array side)
+  
+  /// Auto-referenciales: padre-opuesto en mismo modelo (necesita relation name único)
+  parent_issue  Issue?          @relation("IssueParent", fields: [parent_issue_id], references: [id])
+  issues        Issue[]           @relation("IssueParent") // Oppuesto de Issue.parent_issue
+  
+  epic          Issue?          @relation("IssueHasEpic", fields: [epic_id], references: [id])
+  
+  /// Campo opuesto para Issue.epic - todos los issues bajo este epic
+  epics         Issue[]           @relation("IssueHasEpic") // Oppuesto de Issue.epic (todos los issues bajo este epic)
+
+  /// Campos opuestos para Profile (creador) y otros modelos - solo en lado con FK
+  createdBy     Profile?          @relation("IssueCreatedBy", fields: [created_by_id], references: [id])
+  
+  /// Campo opuesto para Profile.issues - accede a issues creados por un perfil específico
+  issues_for    Profile?          @relation("IssueHasIssues", fields: [created_by_id], references: [id]) // Oppuesto de Profile.issues (collection inversa)
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  @@index([project_id, status_id])
+  @@index([assignee_id])
+  @@index([priority])
+  
+  @@map("issue")
+}
+
+/// Modelo issue_comment - Comentarios en issues
+model IssueComment {
+  id          String   @id @default(cuid())
+  
+  /// Relaciones
+  issue_id    String                                         // FK a issue (CASCADE, coincide con Issue.id tipo String)
+  author_id   String                                      // FK a profile.id
+  
+  /// Contenido del comentario
+  content     String                                       // Contenido como String simple
+  is_edited   Boolean  @default(false)
+  edited_at   DateTime?
+
+  /// Relaciones inversas con opuestos - IssueComment.issue es único (IssueHasComments), Profile.author es opcional
+  issue       Issue?                                      @relation("IssueHasComments", fields: [issue_id], references: [id])
+  author      Profile?                                     @relation("ProfileIsAuthorOf", fields: [author_id], references: [id])
+  
+  createdAt   DateTime  @default(now())
+  
+  @@index([issue_id, createdAt])
+  
+  @@map("issue_comment")
+}
+
+/// modelo issue_label - Etiquetas definidas globalmente (muchos-a-muchos)
+model IssueLabel {
+  id          String   @id @default(cuid())
+  
+  /// Información de la etiqueta
+  name        String                                     // Nombre de la etiqueta
+  color       String?                                      // Color para UI
+  description String?                                       // Descripción opcional
+  
+  metadata    Json                                        // Categorías: {"category": "bug", "team": "frontend"}
+  
+  @@index([name])
+  
+  @@map("issue_label")
+}
+
+/// modelo issue_label_issue - Relación muchos-a-muchos entre issues y labels
+model IssueLabelIssue {
+  issue_id   String                                      // FK a issue (CASCADE, coincide con Issue.id tipo String)
+  label_id   String                                   // FK a issue_label (CASCADE, coincide con IssueLabel.id tipo String)
+  
+  @@unique([issue_id, label_id])                                // Unicidad de par
+  @@index([issue_id])                                           // Buscar issues por labels
+  @@index([label_id])                                           // Buscar labels por issues
+  
+  @@map("issue_label_issue")
+}
+
+// ==========================================
+// CAPA 5: INVITACIONES
+// ==========================================
+
+/// modelo workspace_invitation - Invitaciones a workspaces (unificado)
+model WorkspaceInvitation {
+  id            String   @id @default(cuid())
+  
+  /// Relación al workspace invitado - solo en lado con FK
+  workspace_id  String                                     // FK a workspace
+  
+  /// Datos del invitado
+  email         String    @unique                            // Email único por workspace
+  invited_by_id String?                                      // FK opcional a profile.id del invitador
+  
+  /// Estado de la invitación
+  status        String    @default("pending")                // pending, accepted, expired, revoked
+  expires_at    DateTime                                     // Fecha límite de validez
+  
+  created_at    DateTime  @default(now())
+  updated_at    DateTime  @updatedAt
+  
+  /// Relaciones inversas - solo FK simple, no definición de @relation (uno-a-muchos)
+  // workspace   Workspace                                       // Acceso a invitaciones vía filtrado: ws.invitations()
+  
+  invited_by  Profile?          @relation("WorkspaceMemberHasInvitedBy", fields: [invited_by_id], references: [id])
+  
+  @@index([workspace_id, status])
+  @@index([expires_at])
+  
+  @@map("workspace_invitation")
+}
+
+// ==========================================
+// CAPA 6: ACTIVIDAD Y NOTIFICACIONES
+// ==========================================
+
+/// modelo activity_log - Historial de cambios para auditoría y notificaciones
+model ActivityLog {
+  id            String   @id @default(cuid())
+  
+  /// Relación al modelo o entidad (CASCADE) - solo en lado con FK
+  entity_id     String                                      // ID de la entidad afectada
+  
+  /// Datos del cambio
+  entity_type   String    @default("unknown")                // issue, comment, project, etc.
+  action        String                                     // create, update, assign, delete_status, invited, joined, revoked
+  
+  changed_fields Json                                        // Campos modificados
+  old_values    Json                                           // Valores anteriores
+  
+  is_deleted    Boolean  @default(false)                      // Para soft delete
+  
+  /// Actor del cambio - solo en lado con FK
+  actor_id      String?                                     // FK opcional a profile.id
+  created_at    DateTime  @default(now())
+  
+  /// Relación inversa con opuesto - solo en lado con FK
+  actor         Profile?          @relation("ActivityHasActor", fields: [actor_id], references: [id])
+  
+  @@index([entity_type, entity_id])
+  @@index([action])
+  
+  @@map("activity_log")
+}
+
+/// modelo notification - Notificaciones para usuarios
+model Notification {
+  id            String   @id @default(cuid())
+  
+  /// Relación al usuario (CASCADE) - solo en lado con FK
+  user_id       String                                      // FK a profile.id
+  
+  /// Contenido de la notificación
+  type          String                                     // issue_assigned, comment_received, invited, etc.
+  entity_type   String?                                       // 'issue', 'project', etc.
+  entity_id     String?                                      // ID del entidad relacionada (opcional)
+  
+  content       String                                       // Contenido como String simple
+  
+  /// Estado de lectura
+  is_read       Boolean  @default(false)
+  read_at       DateTime?
+  
+  createdAt     DateTime  @default(now())
+  
+  /// Relación inversa con opuesto - solo en lado con FK
+  user          Profile?          @relation("NotificationHasUser", fields: [user_id], references: [id])
+  
+  @@index([user_id, is_read])
+  
+  @@map("notification")
+}

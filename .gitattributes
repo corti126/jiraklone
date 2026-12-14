@@ -1,0 +1,5 @@
+# Migraciones y snapshots: LF siempre (Prisma guarda el checksum del archivo tal cual;
+# el sello de revisar-migraciones.mjs también se calcula sobre estos archivos).
+packages/db/migrations/** text eol=lf
+packages/db/schema-snapshots/** text eol=lf
+packages/db/schema.prisma text eol=lf

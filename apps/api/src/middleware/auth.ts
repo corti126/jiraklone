@@ -1,0 +1,218 @@
+/**
+ * TaskFlow - Middleware de autenticación JWT Express (OBLIGATORIO)
+ * Valida JWT emitido por Supabase Auth usando JWKS (claves asimétricas ES256).
+ * NO Auth.js. NO service_role_key para validar tokens de usuario.
+ *
+ * Evidencia de configuración del proyecto Supabase (sppvxfdocxfyqznbvhss):
+ * - GET https://sppvxfdocxfyqznbvhss.supabase.co/auth/v1/.well-known/jwks.json
+ *   retorna {"alg":"ES256","crv":"P-256","kty":"EC",...}
+ * - Por tanto, los JWT se firman con ES256 (clave elíptica asimétrica).
+ * - HS256 y RS256 NO son válidos para este proyecto.
+ *
+ * Se valida:
+ *   • Firma mediante JWKS (resolución por kid, rotación automática de claves)
+ *   • Algoritmo ES256 exclusivamente
+ *   • Issuer: https://<proyecto>.supabase.co/auth/v1
+ *   • Audience: authenticated
+ *   • Expiración (exp) – verificada automáticamente por jsonwebtoken
+ *
+ * El identificador de usuario se obtiene del claim "sub" (estándar OIDC),
+ * nunca de un campo enviado por el frontend.
+ */
+
+import { Request, Response, NextFunction } from 'express';
+import { verify, JwtPayload } from 'jsonwebtoken';
+import { JwksClient } from 'jwks-rsa';
+
+// ==========================================
+// Configuración de Supabase Auth (desde SUPABASE_PROJECT_REF)
+// ==========================================
+
+const SUPABASE_AUDIENCE = 'authenticated';
+const ALGORITHMS: Array<'ES256'> = ['ES256'];
+
+// Un project ref de Supabase es alfanumérico en minúsculas; se valida para no
+// construir URLs de issuer/JWKS arbitrarias a partir de la configuración.
+const PROJECT_REF_PATTERN = /^[a-z0-9]+$/;
+
+interface SupabaseAuthConfig {
+  projectRef: string;
+  issuer: string;
+  jwksClient: JwksClient;
+}
+
+let cachedAuthConfig: SupabaseAuthConfig | null = null;
+
+/**
+ * Configuración de verificación derivada de SUPABASE_PROJECT_REF.
+ * Se resuelve en la primera petición (después de que dotenv cargó el entorno)
+ * y se cachea; el cliente JWKS cachea las claves públicas y soporta rotación por kid.
+ * Devuelve null si la variable falta o es inválida.
+ */
+export function getSupabaseAuthConfig(): SupabaseAuthConfig | null {
+  const projectRef = process.env.SUPABASE_PROJECT_REF?.trim();
+  if (!projectRef || !PROJECT_REF_PATTERN.test(projectRef)) {
+    return null;
+  }
+  if (!cachedAuthConfig || cachedAuthConfig.projectRef !== projectRef) {
+    const issuer = `https://${projectRef}.supabase.co/auth/v1`;
+    cachedAuthConfig = {
+      projectRef,
+      issuer,
+      jwksClient: new JwksClient({
+        jwksUri: `${issuer}/.well-known/jwks.json`,
+        cache: true,
+        rateLimit: true,
+      }),
+    };
+  }
+  return cachedAuthConfig;
+}
+
+// ==========================================
+// Tipos
+// ==========================================
+
+type JWTPayload = {
+  sub: string;           // Identificador del usuario (Supabase auth.users.uid)
+  email?: string;
+  role?: string;
+  aud?: string | string[];
+  iss?: string;
+  exp?: number;
+  iat?: number;
+} & JwtPayload;
+
+interface AuthenticatedRequest extends Request {
+  userId?: string;
+  email?: string;
+  user?: {
+    id: string;
+    email?: string;
+    role?: string;
+  };
+}
+
+// ==========================================
+// Middleware de autenticación JWT
+// ==========================================
+
+export async function authMiddleware(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      res.status(401).json({
+        error: 'No authentication token',
+        detail: 'Provide Bearer token in Authorization header',
+      });
+      return;
+    }
+
+    const token = authHeader.slice(7); // quitar "Bearer "
+
+    const authConfig = getSupabaseAuthConfig();
+    if (!authConfig) {
+      // Error de configuración del servidor, no del cliente: no se acepta ningún token.
+      console.error('[auth] SUPABASE_PROJECT_REF no está definida o es inválida.');
+      res.status(500).json({
+        error: 'Authentication not configured',
+        detail: 'The server cannot verify tokens',
+      });
+      return;
+    }
+    const { issuer, jwksClient } = authConfig;
+
+    const payload = await new Promise<JWTPayload>((resolve, reject) => {
+      verify(
+        token,
+        (header: any, callback: (err: Error | null, key?: string) => void) => {
+          const kid = header.kid;
+          if (!kid) {
+            return callback(new Error('Token sin kid en el encabezado'), undefined);
+          }
+
+          jwksClient.getSigningKey(kid, (err, key) => {
+            if (err || !key) {
+              return callback(
+                new Error(`No se encontró clave pública para kid: ${kid}`),
+                undefined
+              );
+            }
+            const signingKey = key.getPublicKey();
+            callback(null, signingKey);
+          });
+        },
+        {
+          algorithms: ALGORITHMS,
+          issuer,
+          audience: SUPABASE_AUDIENCE,
+        },
+        (err, decoded) => {
+          if (err) {
+            reject(err);
+          } else if (!decoded) {
+            reject(new Error('Token sin payload válido'));
+          } else {
+            resolve(decoded as JWTPayload);
+          }
+        }
+      );
+    });
+
+    // El sub es el identificador canónico del usuario en Supabase Auth
+    req.userId = payload.sub;
+    req.email = payload.email;
+    req.user = {
+      id: payload.sub,
+      email: payload.email,
+      role: payload.role,
+    };
+
+    next();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    res.status(401).json({
+      error: 'Invalid token',
+      detail: 'Token expired or invalid - re-authenticate',
+      ...(process.env.NODE_ENV === 'development' ? { reason: message } : {}),
+    });
+  }
+}
+
+// ==========================================
+// Middleware de verificación de permisos por rol
+// NOTA: este rol proviene del JWT de Supabase, NO de WorkspaceMember.
+// Los roles de workspace se verifican a nivel de servicio tras consultar Prisma.
+// ==========================================
+
+export function permissionMiddleware(requiredRole = 'member') {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    const userRole = req.user?.role;
+
+    if (!userRole) {
+      return res.status(403).json({
+        error: 'Insufficient permissions',
+        detail: 'User role not found in token',
+      });
+    }
+
+    const roleHierarchy = ['guest', 'member', 'admin', 'owner'];
+    const userIndex = roleHierarchy.indexOf(userRole);
+    const requiredIndex = roleHierarchy.indexOf(requiredRole);
+
+    if (userIndex === -1 || requiredIndex > userIndex) {
+      return res.status(403).json({
+        error: 'Insufficient permissions',
+        required_role: requiredRole,
+        current_role: userRole,
+      });
+    }
+
+    next();
+  };
+}

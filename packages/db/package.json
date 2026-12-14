@@ -1,0 +1,33 @@
+{
+  "name": "@taskflow/db",
+  "version": "1.0.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "generate": "prisma generate",
+    "validate": "prisma validate",
+    "build": "prisma generate && tsc -b",
+    "clean": "tsc -b --clean",
+    "migraciones:nueva": "node scripts/migraciones/nueva-migracion.mjs",
+    "migraciones:revisar": "node scripts/migraciones/revisar-migraciones.mjs",
+    "migraciones:verificar": "node scripts/migraciones/verificar-pglite.mjs",
+    "migraciones:probar-flujo": "node scripts/migraciones/probar-flujo.mjs",
+    "migraciones:auditoria-fallo": "node scripts/migraciones/auditoria-fallo.mjs"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "prisma": "^7.10.1"
+  }
+}

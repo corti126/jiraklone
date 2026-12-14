@@ -1,0 +1,397 @@
+// TaskFlow - Prisma Schema canónico
+// Prisma 7 (driver adapter @prisma/adapter-pg). Único schema del proyecto.
+//
+// Convenciones (decisiones D1-D8, ver docs/DISENO-SCHEMA-ETAPA4.md):
+//   - Todos los ids y FKs son UUID nativos (@db.Uuid). La API genera los ids con
+//     crypto.randomUUID(); profile.id es el `sub` del JWT de Supabase (= auth.users.id).
+//   - Todas las fechas son TIMESTAMPTZ(3) (@db.Timestamptz(3)).
+//   - Restricciones que Prisma no modela (CHECK de role/priority, FK profile -> auth.users)
+//     viven en docs/sql/ANEXO-MIGRACION-0001.sql y se agregan a mano a la migración inicial.
+
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ==========================================
+// CAPA 1: AUTENTICACIÓN Y PERFILES
+// ==========================================
+
+/// Modelo profile - Extensión de usuarios Supabase.
+/// id = auth.users.id. La FK a auth.users (ON DELETE NO ACTION) se define en SQL (D6).
+model Profile {
+  id           String    @id @db.Uuid                          // = auth.users.id
+  email        String    @unique                               // Email único
+  full_name    String?                                         // Nombre completo
+  avatar_url   String?                                         // URL de avatar
+  role_base    String    @default("user")                      // admin, user, viewer
+
+  createdAt     DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime   @updatedAt @db.Timestamptz(3)
+
+  // ==========================================
+  // RELACIONES (Profile -> many / <->)
+  // ==========================================
+
+  workspaceMembers         WorkspaceMember[]                    @relation("WorkspaceMember_profile")
+  assignedIssues           Issue[]                              @relation("issue_assigned_to")
+  authoredComments         IssueComment[]                        @relation("issue_comment_author")
+  notifications            Notification[]                        @relation("notification_user")
+  activityLogs            ActivityLog[]                          @relation("activity_log_actor")
+  createdProjects          Project[]                             @relation("project_created_by")
+  createdIssues            Issue[]                               @relation("issue_created_by")
+  invitedWorkspaceMembers  WorkspaceMember[]                     @relation("workspace_member_invited_by")
+  createdWorkspaces        Workspace[]                           @relation("workspace_created_by")
+
+  @@map("profile")
+}
+
+// ==========================================
+// CAPA 2: ESTRUCTURA MULTI-TENANCY
+// ==========================================
+
+/// Modelo workspace - Contenedor principal de tenancy
+model Workspace {
+  id           String   @id @db.Uuid
+  name         String   @db.VarChar(100)                       // Nombre legible
+  slug         String   @db.VarChar(50) @unique                // Para URLs amigables
+
+  icon_url     String?
+  theme_color  String?                                         // 'blue', 'green', etc.
+
+  settings     Json     @default("{}")
+  is_active    Boolean  @default(true)
+
+  // Metadatos de creación. createdBy es FK a profile (D7); SetNull para que borrar
+  // un perfil nunca borre el workspace.
+  createdBy    String?   @db.Uuid
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  // ==========================================
+  // RELACIONES (Workspace -> many / <->)
+  // ==========================================
+
+  creator          Profile?          @relation("workspace_created_by", fields: [createdBy], references: [id], onDelete: SetNull)
+  workspaceMembers WorkspaceMember[]                            @relation("WorkspaceMember_workspace")
+  projects         Project[]                                    @relation("workspace_projects")
+  issueLabels      IssueLabel[]                                 @relation("workspace_issue_labels")
+
+  @@index([createdBy])
+  @@map("workspace")
+}
+
+/// Modelo workspace_member - Miembros con roles granulares
+model WorkspaceMember {
+  id                 String   @id @db.Uuid
+  workspace_id       String   @db.Uuid
+  user_id            String   @db.Uuid
+
+  role               String   @db.VarChar(50)                   // OWNER | ADMIN | MEMBER | GUEST (CHECK en SQL, D4)
+  permissions        Json     @default("{}")
+  is_active          Boolean  @default(true)
+
+  invited_by         String?  @db.Uuid
+  joined_at          DateTime  @default(now()) @db.Timestamptz(3)
+
+  // ==========================================
+  // RELACIONES (WorkspaceMember <->)
+  // ==========================================
+
+  workspace     Workspace      @relation("WorkspaceMember_workspace", fields: [workspace_id], references: [id], onDelete: Cascade)
+  profile       Profile        @relation("WorkspaceMember_profile", fields: [user_id], references: [id], onDelete: Cascade)
+  invitedBy     Profile?       @relation("workspace_member_invited_by", fields: [invited_by], references: [id], onDelete: SetNull)
+
+  @@unique([workspace_id, user_id])
+  @@index([user_id])
+  @@index([invited_by])
+  @@map("workspace_member")
+}
+
+// ==========================================
+// CAPA 3: PROYECTOS Y WORKFLOWS
+// ==========================================
+
+/// Modelo project - Proyectos dentro del workspace
+model Project {
+  id                String      @id @db.Uuid
+  workspace_id      String      @db.Uuid
+
+  name              String      @db.VarChar(100)                 // Nombre legible
+  slug              String?     @db.VarChar(50)                   // Único por workspace
+  project_key       String      @db.VarChar(10)                   // Clave identificadora (WEB, API, MOBILE...)
+  description       String?
+  icon_url          String?
+
+  workflow_schema   Json        @default("{}")                    // Define etapas del workflow
+  settings          Json        @default("{}")
+
+  is_active         Boolean     @default(true)
+  archived_at       DateTime?   @db.Timestamptz(3)
+
+  created_by_id     String?     @db.Uuid                          // FK opcional a Profile (quién creó el proyecto)
+  createdAt         DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime    @updatedAt @db.Timestamptz(3)
+
+  // ==========================================
+  // RELACIONES (Project -> many / <->)
+  // ==========================================
+
+  workspace         Workspace     @relation("workspace_projects", fields: [workspace_id], references: [id], onDelete: Cascade)
+  statuses          ProjectStatus[]                               @relation("project_statuses")
+  issues            Issue[]                                              @relation("project_issues")
+  createdBy         Profile?     @relation("project_created_by", fields: [created_by_id], references: [id], onDelete: SetNull)
+
+  @@unique([workspace_id, slug])
+  @@unique([workspace_id, project_key])
+  // Destino de la FK compuesta issue(project_id, workspace_id): garantiza que
+  // issue.workspace_id coincide con el workspace de su proyecto (D5).
+  @@unique([id, workspace_id])
+  @@index([created_by_id])
+  @@map("project")
+}
+
+/// Modelo project_status - Estados del workflow (exclusivos por proyecto)
+model ProjectStatus {
+  id                String   @id @db.Uuid
+  project_id        String   @db.Uuid
+
+  name              String   @db.VarChar(50)                      // 'To Do', 'In Progress', etc.
+  display_name      String?                                        // Nombre amigable para UI
+  color             String?                                       // '#FF0000', etc.
+  position          Int       @default(0)                          // Orden de visualización
+  is_default        Boolean   @default(false)
+
+  // ==========================================
+  // RELACIONES (ProjectStatus -> many / <->)
+  // ==========================================
+
+  project      Project    @relation("project_statuses", fields: [project_id], references: [id], onDelete: Cascade)
+  issues       Issue[]    @relation("issue_status")
+
+  @@index([project_id])
+  @@map("project_status")
+}
+
+// ==========================================
+// CAPA 4: ISSUES / TAREAS
+// ==========================================
+
+/// Modelo issue - Tareas/issues con workflow por proyecto
+model Issue {
+  id                        String      @id @db.Uuid
+
+  // Número secuencial del issue dentro de su proyecto (WEB-1, WEB-2, API-1...)
+  issue_number            Int                                          // Número secuencial, único por proyecto
+
+  // Campo FK para relación auto-referencial padre->hijos
+  parent_issue_id          String?     @db.Uuid
+
+  // Título y descripción del issue (campos requeridos para la gestión de tareas)
+  title                    String      @db.VarChar(500)                     // Título del issue
+  description              String?                                         // Descripción detallada
+
+  assignee_id               String?    @db.Uuid   // Asignado (miembro del workspace)
+
+  priority                  String      @default("medium")                   // low | medium | high | urgent (validado en la API; CHECK en SQL, D4)
+
+  // Relación auto-referencial: los hijos apuntan al padre usando parent_issue_id FK
+  hasChildren              Issue[]     @relation("issue_has_parent")
+
+  // Lado opuesto (padre hacia sus hijos) - mismo nombre de relación para indicar son una sola relación bidireccional
+  hasParent                Issue?     @relation("issue_has_parent", fields: [parent_issue_id], references: [id], onDelete: SetNull)
+
+  epic_id                   String?    @db.Uuid   // FK opcional a otro Issue (epic) (D7)
+  story_point               Int         @default(0)
+
+  is_active                 Boolean     @default(true)
+  resolved_at               DateTime?   @db.Timestamptz(3)
+
+  created_by_id             String?     @db.Uuid                    // FK opcional a Profile (quién creó el issue)
+  createdAt                 DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt                 DateTime    @updatedAt @db.Timestamptz(3)
+
+  // Relación many-to-many Issue <-> IssueLabel (stored como optional FK en IssueLabelIssue)
+  issueLabels              IssueLabelIssue[]   @relation("issue_has_labels")
+
+  // Relación one-to-many: Issue -> IssueComment (author posts comments)
+  authorComments            IssueComment[]      @relation("issue_comments")
+
+  // Asignado (many-to-one): Profile has Issues via assignee_id
+  assignee                  Profile?           @relation("issue_assigned_to", fields: [assignee_id], references: [id], onDelete: SetNull)
+
+  // Creador del issue
+  createdBy                 Profile?           @relation("issue_created_by", fields: [created_by_id], references: [id], onDelete: SetNull)
+
+  // Epic al que pertenece el issue (D7). SetNull: borrar un epic no borra sus issues.
+  epic                      Issue?             @relation("issue_epic", fields: [epic_id], references: [id], onDelete: SetNull)
+  epicChildren              Issue[]            @relation("issue_epic")
+
+  // FK obligatorio a Project - cada issue pertenece a un proyecto
+  project_id                String      @db.Uuid                    // FK obligatorio a Project
+
+  // Workspace del issue (D5). Redundante con project.workspace_id, pero la FK compuesta
+  // (project_id, workspace_id) -> project(id, workspace_id) impide que diverjan.
+  // Permite que issue_label_issue garantice que issue y label son del mismo workspace.
+  workspace_id              String      @db.Uuid
+
+  status_id                String?     @db.Uuid    // FK opcional a ProjectStatus
+
+  project                   Project     @relation("project_issues", fields: [project_id, workspace_id], references: [id, workspace_id], onDelete: Cascade)
+  // NoAction: impide borrar un status en uso (23503) y no bloquea el borrado en cascada
+  // de un proyecto o workspace. Restrict también lo permitió en el ensayo (PostgreSQL 17);
+  // ver docs/ENSAYO-MIGRACION-0001.md.
+  status                    ProjectStatus?    @relation("issue_status", fields: [status_id], references: [id], onDelete: NoAction)
+
+  // Notificaciones relacionadas con este issue (1:N: un issue tiene muchas notificaciones)
+  notifications             Notification[]     @relation("issue_notifications")
+
+  // Activity logs relacionados con este issue
+  activityLogs              ActivityLog[]      @relation("activity_log_issue")
+
+  @@index([parent_issue_id])
+  @@index([assignee_id])
+  @@index([project_id, status_id])
+  @@index([status_id])
+  @@index([created_by_id])
+  @@index([epic_id])
+  @@unique([project_id, issue_number])
+  // Destino de la FK compuesta issue_label_issue(issue_id, workspace_id) (D5).
+  @@unique([id, workspace_id])
+  @@map("issue")
+}
+
+/// Modelo issue_comment - Comentarios en issues
+model IssueComment {
+  id             String    @id @db.Uuid
+  issue_id       String    @db.Uuid
+
+  author_id      String    @db.Uuid
+  content        String   @db.Text                               // Contenido del comentario
+  is_edited      Boolean   @default(false)
+  edited_at      DateTime? @db.Timestamptz(3)
+
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+
+  // ==========================================
+  // RELACIONES (IssueComment -> many / <->)
+  // ==========================================
+
+  issue          Issue     @relation("issue_comments", fields: [issue_id], references: [id], onDelete: Cascade)
+  author         Profile   @relation("issue_comment_author", fields: [author_id], references: [id], onDelete: Cascade)
+
+  @@index([issue_id, createdAt])
+  @@index([author_id])
+  @@map("issue_comment")
+}
+
+// ==========================================
+// CAPA 5: METADATOS Y SEGUIMIENTO
+// ==========================================
+
+/// Modelo issue_label - Etiquetas de un workspace (D5)
+model IssueLabel {
+  id                String   @id @db.Uuid
+  workspace_id      String   @db.Uuid
+  name              String   @db.VarChar(50)                      // Nombre de la etiqueta
+  color             String?                                        // Color de la etiqueta
+  description       String?
+  metadata          Json      @default("{}")                         // {"category": "bug", ...}
+
+  // ==========================================
+  // RELACIONES (IssueLabel <-> IssueLabelIssue M:M)
+  // ==========================================
+
+  workspace        Workspace              @relation("workspace_issue_labels", fields: [workspace_id], references: [id], onDelete: Cascade)
+  issueLabels      IssueLabelIssue[]      @relation("label_has_issues")
+
+  // Destino de la FK compuesta issue_label_issue(label_id, workspace_id) (D5).
+  @@unique([id, workspace_id])
+  // Reemplaza al índice global [name]: índice de la FK a workspace y búsqueda por nombre.
+  @@index([workspace_id, name])
+  @@map("issue_label")
+}
+
+/// Modelo issue_label_issue - Relación muchos-a-muchos issues ↔ labels.
+/// workspace_id participa en las dos FKs compuestas: la base rechaza asociar un
+/// issue y una etiqueta de workspaces distintos (D5).
+model IssueLabelIssue {
+  issue_id      String   @db.Uuid
+  label_id      String   @db.Uuid
+  workspace_id  String   @db.Uuid
+
+  // ==========================================
+  // RELACIONES (IssueLabelIssue <-> IssueLabel)
+  // ==========================================
+
+  issue      Issue     @relation("issue_has_labels", fields: [issue_id, workspace_id], references: [id, workspace_id], onDelete: Cascade)
+  label      IssueLabel   @relation("label_has_issues", fields: [label_id, workspace_id], references: [id, workspace_id], onDelete: Cascade)
+
+  // La PK (issue_id, label_id) ya cubre las búsquedas por issue_id (D3: se quitó @@index([issue_id])).
+  @@id([issue_id, label_id])
+  @@index([label_id])
+  @@map("issue_label_issue")
+}
+
+/// Modelo activity_log - Historial de cambios para auditoría
+model ActivityLog {
+  id                String    @id @db.Uuid
+  issue_id          String?   @db.Uuid                              // FK opcional a Issue
+  entity_type       String   @db.VarChar(50)                        // 'issue', 'comment', 'project'
+  entity_id         String    @db.Uuid                              // id de la entidad auditada (todas usan UUID)
+  scope             String?
+
+  action            String   @db.VarChar(50)                         // 'create', 'update', 'assign', ...
+  changed_fields    Json     @default("{}")
+  old_values        Json     @default("{}")
+
+  actor_id          String?   @db.Uuid
+
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+
+  // ==========================================
+  // RELACIONES (ActivityLog -> many / <->)
+  // ==========================================
+
+  actor             Profile?   @relation("activity_log_actor", fields: [actor_id], references: [id], onDelete: SetNull)
+  issue             Issue?     @relation("activity_log_issue", fields: [issue_id], references: [id], onDelete: SetNull)
+
+  @@index([entity_type, entity_id, createdAt])
+  @@index([action])
+  @@index([actor_id])
+  @@index([issue_id])
+  @@map("activity_log")
+}
+
+/// Modelo notification - Notificaciones para usuarios
+model Notification {
+  id                String   @id @db.Uuid
+  user_id           String   @db.Uuid
+
+  type              String   @db.VarChar(50)                         // 'issue_assigned', 'comment_received', ...
+  entity_type       String?                                      // 'issue', 'project'
+  entity_id         String?  @db.Uuid
+
+  // FK para relación 1:N con Issue - una notificación referencia un issue (opcional)
+  issue_id          String?  @db.Uuid                              // FK opcional a Issue
+
+  content           String                                       // Mensaje de la notificación
+  is_read           Boolean   @default(false)
+  read_at           DateTime? @db.Timestamptz(3)
+
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+
+  // ==========================================
+  // RELACIONES (Notification -> many / <->)
+  // ==========================================
+
+  user              Profile    @relation("notification_user", fields: [user_id], references: [id], onDelete: Cascade)
+  issue             Issue?     @relation("issue_notifications", fields: [issue_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id, is_read])
+  @@index([issue_id])
+  @@map("notification")
+}

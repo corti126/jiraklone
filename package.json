@@ -1,0 +1,33 @@
+{
+  "name": "taskflow",
+  "version": "1.0.0",
+  "description": "TaskFlow - Multiworkspace Kanban/Jira Clone (Next.js + Express + Supabase)",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev:web\" \"npm run dev:api\"",
+    "dev:web": "npm run dev --workspace=@taskflow/web",
+    "dev:api": "npm run dev --workspace=@taskflow/api",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "eslint . --max-warnings=0",
+    "test": "npm run test --workspaces --if-present",
+    "test:e2e": "playwright test",
+    "db:migrate": "npm run db:migrate --workspace=@taskflow/db",
+    "docker:start": "docker-compose -f docker/compose.yml up -d",
+    "docker:stop": "docker-compose -f docker/compose.yml down"
+  },
+  "devDependencies": {
+    "prisma": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "@types/node": "^22.15.30",
+    "@types/react": "^19.1.8",
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

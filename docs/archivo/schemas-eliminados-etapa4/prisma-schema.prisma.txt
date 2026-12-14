@@ -1,0 +1,40 @@
+// TaskFlow - Prisma Schema (Fase 2)
+// Prisma Client v7 compatible - sin migraciones (modo lectura solo)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Modelos simplificados para validación (sin relaciones bidireccionales en Fase 2)
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  name          String?
+  avatar        String?
+  role          String   @default("member") // admin, member
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model Project {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  status      String   @default("backlog") // backlog, inprogress, review, done
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Issue {
+  id          String   @id @default(cuid())
+  project_id  String
+  title       String
+  description String?
+  status      String   @default("todo") // todo, inprogress, review, done
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}

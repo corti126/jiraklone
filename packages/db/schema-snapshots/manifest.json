@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "descripcion": "Registro de migraciones del flujo offline. No editar a mano: lo mantienen nueva-migracion.mjs y revisar-migraciones.mjs --sellar.",
+  "migraciones": [
+    {
+      "migracion": "20261214000000_init",
+      "snapshot": "20261214000000_init.prisma",
+      "creada": "2026-12-14",
+      "sha256_migracion": "cedd66d6eff88a36a8bc3ead805da8f89ef59ddc75519d1338809bc6a37454ae",
+      "sha256_snapshot": "df83c0d7addd8062f02cf89dce3edfa047e878de4faaefc789e351db5b1fbd16",
+      "sellada": "2026-12-14T21:14:01.094Z"
+    }
+  ]
+}
