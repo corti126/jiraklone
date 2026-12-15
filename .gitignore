@@ -44,3 +44,6 @@ temp/
 
 # Vercel CLI
 .vercel/
+
+# Configuración local de Claude Code (vista previa)
+.claude/
