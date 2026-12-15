@@ -107,7 +107,7 @@ export default function DashboardPage() {
             <label className="tf-label" htmlFor="ws-name">Nombre</label>
             <input id="ws-name" className="tf-input tf-input-lg" autoFocus maxLength={100} placeholder="Ej.: Equipo Producto"
               value={name} onChange={(e) => setName(e.target.value)} />
-            <span className="tf-faint">Vas a ser el OWNER y podrás invitar miembros después.</span>
+            <span className="tf-faint">Vas a ser el propietario y vas a poder invitar miembros después.</span>
           </form>
         </Modal>
       )}

@@ -3,7 +3,7 @@
 import { useParams } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { AppShell } from '../../../../components/AppShell';
-import { Avatar, Empty, ErrorAlert, Icon, LabelChip, RoleChip, Skeleton } from '../../../../components/tf';
+import { Avatar, Empty, ErrorAlert, Icon, LabelChip, LoadFailure, ROLE_LABEL, RoleChip, Skeleton } from '../../../../components/tf';
 import { useAuthContext } from '../../../../hooks/AuthContext';
 import { apiFetch, canManage, Label, Member, personName, timeAgo } from '../../../../lib/api';
 
@@ -25,9 +25,11 @@ export default function SettingsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [invite, setInvite] = useState({ email: '', role: 'MEMBER' });
   const [newLabel, setNewLabel] = useState({ name: '', color: LABEL_COLORS[4] });
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError(null);
     try {
       const [ws, m, l] = await Promise.all([
         apiFetch<{ workspace: { name: string }; user_role: string }>(base),
@@ -39,7 +41,7 @@ export default function SettingsPage() {
       setMembers(m.members);
       setLabels(l.labels);
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError(e);
     }
   }, [base]);
 
@@ -55,6 +57,7 @@ export default function SettingsPage() {
       await load();
     } catch (e) {
       setError((e as Error).message);
+      await load(); // resincronizar (p. ej. el select de rol vuelve al valor real)
     } finally {
       setBusy(false);
     }
@@ -81,6 +84,7 @@ export default function SettingsPage() {
 
   return (
     <AppShell workspaceId={workspaceId} crumbs={[{ href: '/dashboard', label: 'Workspaces' }, { href: `/w/${workspaceId}`, label: wsName || '…' }, { label: 'Miembros y labels' }]}>
+      {loadError ? <LoadFailure error={loadError} what="El workspace" onRetry={load} /> : (<>
       <div className="tf-page-head">
         <div>
           <h1>Miembros y labels</h1>
@@ -89,7 +93,7 @@ export default function SettingsPage() {
       </div>
 
       <ErrorAlert message={error} />
-      {notice && <div className="tf-alert tf-alert-ok">{notice}</div>}
+      <div role="status">{notice && <div className="tf-alert tf-alert-ok">{notice}</div>}</div>
 
       <div className="tf-grid tf-grid-2">
         <section className="tf-card">
@@ -99,7 +103,7 @@ export default function SettingsPage() {
               <input className="tf-input" type="email" required placeholder="email@empresa.com" aria-label="Email del nuevo miembro"
                 value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} />
               <select className="tf-select" aria-label="Rol" value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })} style={{ flex: '0 0 auto' }}>
-                {assignable.map((r) => <option key={r} value={r}>{r}</option>)}
+                {assignable.map((r) => <option key={r} value={r}>{ROLE_LABEL[r] ?? r}</option>)}
               </select>
               <button className="tf-btn" disabled={busy || !invite.email.trim()}><Icon name="plus" />Agregar</button>
               <span className="tf-faint" style={{ flexBasis: '100%' }}>La persona tiene que haber iniciado sesión en JiraKlone al menos una vez.</span>
@@ -125,7 +129,7 @@ export default function SettingsPage() {
                         {canEdit ? (
                           <select className="tf-select" style={{ width: 'auto' }} value={m.role} aria-label={`Rol de ${personName(m.profile)}`} disabled={busy}
                             onChange={(e) => run(() => apiFetch(`${base}/members/${m.user_id}`, { method: 'PATCH', body: { role: e.target.value } }), 'Rol actualizado.')}>
-                            {[...new Set([m.role, ...assignable])].map((r) => <option key={r} value={r}>{r}</option>)}
+                            {[...new Set([m.role, ...assignable])].map((r) => <option key={r} value={r}>{ROLE_LABEL[r] ?? r}</option>)}
                           </select>
                         ) : <RoleChip role={m.role} />}
                       </td>
@@ -178,6 +182,7 @@ export default function SettingsPage() {
           ))}
         </section>
       </div>
+      </>)}
     </AppShell>
   );
 }

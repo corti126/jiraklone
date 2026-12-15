@@ -106,7 +106,7 @@ test.describe('Flujo principal', () => {
     // Labels: crear en "Miembros y labels" y asignar desde el detalle del issue
     await page.getByRole('link', { name: 'Miembros y labels' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Miembros y labels');
-    await expect(page.getByRole('table')).toContainText('OWNER');
+    await expect(page.getByRole('table')).toContainText('Propietario');
     await page.getByLabel('Nombre de la label').fill('Bug');
     await page.getByRole('button', { name: 'Crear', exact: true }).click();
     await expect(page.locator('section', { has: page.getByRole('heading', { name: 'Labels' }) }).getByText('Bug')).toBeVisible();
@@ -166,14 +166,23 @@ test.describe('Flujo principal', () => {
     // Mobile: resumen, menú lateral y tablero
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(activity.getByText(/comentó en/)).toBeVisible();
-    // Esperar a que termine la transición de la barra lateral (oculta fuera de pantalla).
+    // Menú cerrado: la barra lateral queda oculta (visibility: hidden), fuera del orden de tabulación
+    // y del árbol accesible; por eso se verifica con toBeHidden y no midiendo su posición.
     const sidebar = page.getByRole('complementary', { name: 'Barra lateral' });
-    await expect.poll(async () => (await sidebar.boundingBox())!.x + (await sidebar.boundingBox())!.width).toBeLessThanOrEqual(0);
+    const menuBtn = page.getByRole('button', { name: 'Menú' });
+    await expect(menuBtn).toHaveAttribute('aria-expanded', 'false');
+    await expect(sidebar).toBeHidden();
     await shot(page, '5-resumen-mobile');
-    await page.getByRole('button', { name: 'Abrir menú' }).click();
+    await menuBtn.click();
+    await expect(menuBtn).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByRole('navigation', { name: 'Navegación principal' }).getByRole('link', { name: 'Resumen' })).toBeInViewport();
-    await expect.poll(async () => (await sidebar.boundingBox())!.x).toBe(0);
+    await expect.poll(async () => (await sidebar.boundingBox())?.x).toBe(0);
     await page.screenshot({ path: 'e2e/capturas/6-menu-mobile.png' });
+    // Escape cierra el menú y devuelve el foco al botón que lo abrió
+    await page.keyboard.press('Escape');
+    await expect(sidebar).toBeHidden();
+    await expect(menuBtn).toBeFocused();
+    await expect(menuBtn).toHaveAttribute('aria-expanded', 'false');
     await page.goto(boardUrl);
     await expect(page.getByTestId('column-In Progress').getByRole('article', { name: /E2E-1/ })).toBeVisible();
     // Migas de pan en móvil: por diseño solo queda visible la última (el proyecto actual)

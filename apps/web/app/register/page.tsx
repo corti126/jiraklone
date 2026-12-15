@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useState } from 'react';
 import { AuthFrame, Icon } from '../../components/tf';
+import { translateAuthError } from '../../lib/api';
 import { useAuthContext } from '../../hooks/AuthContext';
 
 export default function RegisterPage() {
@@ -21,7 +22,9 @@ export default function RegisterPage() {
     if (form.password.length < 8) e.password = 'Mínimo 8 caracteres.';
     if (form.password !== form.confirmPassword) e.confirmPassword = 'Las contraseñas no coinciden.';
     setErrors(e);
-    return Object.keys(e).length === 0;
+    const first = Object.keys(e)[0];
+    if (first) document.getElementById(first)?.focus();
+    return !first;
   }
 
   async function submit(e: FormEvent) {
@@ -30,14 +33,14 @@ export default function RegisterPage() {
     setBusy(true);
     const { error, needsEmailConfirmation } = await signUp(form.email.trim(), form.password, { full_name: form.fullName.trim() });
     setBusy(false);
-    if (error) { setErrors({ form: error.message || 'No se pudo crear la cuenta.' }); return; }
+    if (error) { setErrors({ form: translateAuthError(error.message) }); return; }
     if (needsEmailConfirmation) { setSentTo(form.email.trim()); return; }
     router.push('/dashboard');
   }
 
   if (sentTo) {
     return (
-      <AuthFrame>
+      <AuthFrame title="Crear cuenta">
         <div className="tf-empty-icon" style={{ margin: 0 }}><Icon name="check" size={20} /></div>
         <h1>Revisá tu email</h1>
         <p className="tf-muted" style={{ margin: 0 }}>
@@ -52,13 +55,13 @@ export default function RegisterPage() {
     <div className="tf-field">
       <label className="tf-label" htmlFor={key}>{label}</label>
       <input id={key} className="tf-input tf-input-lg" type={type} autoComplete={autoComplete}
-        aria-invalid={!!errors[key]} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
-      {errors[key] && <span style={{ color: 'var(--danger)', fontSize: 12.5 }}>{errors[key]}</span>}
+        aria-invalid={!!errors[key]} aria-required="true" aria-describedby={errors[key] ? `${key}-error` : undefined} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+      {errors[key] && <span id={`${key}-error`} className="tf-field-error">{errors[key]}</span>}
     </div>
   );
 
   return (
-    <AuthFrame>
+    <AuthFrame title="Crear cuenta">
       <div>
         <h1>Crear cuenta</h1>
         <p className="tf-muted" style={{ margin: '4px 0 0' }}>Empezá a organizar el trabajo de tu equipo.</p>
@@ -69,7 +72,7 @@ export default function RegisterPage() {
         {field('email', 'Email', 'email', 'email')}
         {field('password', 'Contraseña', 'password', 'new-password')}
         {field('confirmPassword', 'Repetir contraseña', 'password', 'new-password')}
-        <button className="tf-btn tf-btn-block" disabled={busy}>{busy ? 'Creando cuenta…' : 'Crear cuenta'}</button>
+        <button className="tf-btn tf-btn-block" disabled={busy} aria-busy={busy}>{busy ? 'Creando cuenta…' : 'Crear cuenta'}</button>
       </form>
       <p className="tf-muted" style={{ margin: 0, textAlign: 'center' }}>¿Ya tenés cuenta? <Link href="/login">Iniciá sesión</Link></p>
     </AuthFrame>

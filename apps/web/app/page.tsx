@@ -3,11 +3,13 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { useDocumentTitle } from '../components/tf';
 import { useAuthContext } from '../hooks/AuthContext';
 
 export default function Home() {
   const { token, isLoading } = useAuthContext();
   const router = useRouter();
+  useDocumentTitle('');
 
   useEffect(() => { if (!isLoading && token) router.replace('/dashboard'); }, [isLoading, token, router]);
 

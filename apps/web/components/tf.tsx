@@ -5,7 +5,7 @@
  * Los componentes de components/ui/* dependían de Tailwind, que no está instalado.
  */
 import { CSSProperties, ReactNode, RefObject, useEffect, useRef } from 'react';
-import { Label, PersonRef, personName, Priority, PRIORITY_LABEL } from '../lib/api';
+import { isMissingOrForbidden, Label, PersonRef, personName, Priority, PRIORITY_LABEL } from '../lib/api';
 
 export type IconName =
   | 'home' | 'grid' | 'board' | 'users' | 'bell' | 'logout' | 'plus' | 'search' | 'x' | 'menu'
@@ -42,7 +42,8 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   );
 }
 
-const AVATAR_COLORS = ['#5b5bd6', '#0e9384', '#d444f1', '#e04f16', '#2e90fa', '#7a5af8', '#15b79e', '#ee46bc'];
+// Tonos oscuros: el texto blanco de las iniciales tiene que alcanzar 4.5:1.
+const AVATAR_COLORS = ['#4e4ec2', '#107569', '#9f1ab1', '#b93815', '#175cd3', '#5925dc', '#0e7090', '#c11574'];
 function hashColor(seed: string) {
   let h = 0;
   for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -56,9 +57,9 @@ export function initials(p?: PersonRef | null) {
 
 export function Avatar({ person, size }: { person?: PersonRef | null; size?: 'lg' }) {
   const cls = `tf-avatar${size === 'lg' ? ' tf-avatar-lg' : ''}`;
-  if (!person) return <span className={`${cls} tf-avatar-empty`} title="Sin asignar" />;
+  if (!person) return <span className={`${cls} tf-avatar-empty`} role="img" aria-label="Sin asignar" title="Sin asignar" />;
   return (
-    <span className={cls} style={{ background: hashColor(person.id) }} title={personName(person)}>
+    <span className={cls} style={{ background: hashColor(person.id) }} role="img" aria-label={personName(person)} title={personName(person)}>
       {initials(person)}
     </span>
   );
@@ -66,7 +67,8 @@ export function Avatar({ person, size }: { person?: PersonRef | null; size?: 'lg
 
 export function PriorityTag({ value, showLabel = true }: { value: Priority; showLabel?: boolean }) {
   return (
-    <span className={`tf-prio tf-prio-${value}`} title={`Prioridad ${PRIORITY_LABEL[value].toLowerCase()}`}>
+    <span className={`tf-prio tf-prio-${value}`} title={`Prioridad ${PRIORITY_LABEL[value].toLowerCase()}`}
+      {...(showLabel ? {} : { role: 'img', 'aria-label': `Prioridad ${PRIORITY_LABEL[value].toLowerCase()}` })}>
       {value === 'urgent' ? <Icon name="alert" size={13} /> : <span className="tf-prio-bars"><i /><i /><i /></span>}
       {showLabel && PRIORITY_LABEL[value]}
     </span>
@@ -76,15 +78,17 @@ export function PriorityTag({ value, showLabel = true }: { value: Priority; show
 export function LabelChip({ label }: { label: Label }) {
   const color = label.color ?? '#6366f1';
   return (
-    <span className="tf-chip" style={{ background: `${color}1f`, color }}>
+    <span className="tf-chip tf-chip-label" style={{ background: `${color}14`, borderColor: `${color}66` }}>
       <span className="tf-chip-dot" style={{ background: color }} />
       {label.name}
     </span>
   );
 }
 
+export const ROLE_LABEL: Record<string, string> = { OWNER: 'Propietario', ADMIN: 'Admin', MEMBER: 'Miembro', GUEST: 'Invitado' };
+
 export function RoleChip({ role }: { role: string }) {
-  return <span className={`tf-chip tf-role tf-role-${role}`}>{role}</span>;
+  return <span className={`tf-chip tf-role tf-role-${role}`} title={role}>{ROLE_LABEL[role] ?? role}</span>;
 }
 
 export function Empty({ icon = 'folder', title, children }: { icon?: IconName; title: string; children?: ReactNode }) {
@@ -99,6 +103,40 @@ export function Empty({ icon = 'folder', title, children }: { icon?: IconName; t
 
 export function Skeleton({ h = 16, w = '100%', style }: { h?: number; w?: number | string; style?: CSSProperties }) {
   return <div className="tf-skel" style={{ height: h, width: w, ...style }} />;
+}
+
+/** Pantalla completa de error o de recurso inexistente/sin acceso, con acciones. */
+export function ErrorScreen({ title, children, actions }: { title: string; children?: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="tf-card tf-error-screen">
+      <Empty icon="alert" title={title}>
+        {children && <p className="tf-muted">{children}</p>}
+        {actions && <div className="tf-error-actions">{actions}</div>}
+      </Empty>
+    </div>
+  );
+}
+
+/** Recurso que no existe o al que el usuario no tiene acceso (403/404 de la API). */
+export function Unavailable({ what }: { what: string }) {
+  return (
+    <ErrorScreen title={`${what} no existe o no tenés acceso`}
+      actions={<a className="tf-btn" href="/dashboard">Ir a mis workspaces</a>}>
+      Puede que lo hayan archivado, que te hayan quitado del workspace o que el enlace sea incorrecto.
+    </ErrorScreen>
+  );
+}
+
+/** Falla al cargar una pantalla: "no existe o sin acceso" (403/404) o error con Reintentar. */
+export function LoadFailure({ error, what, onRetry }: { error: unknown; what: string; onRetry: () => void }) {
+  if (isMissingOrForbidden(error)) return <Unavailable what={what} />;
+  return (
+    <ErrorScreen title="No se pudo cargar"
+      actions={<><button type="button" className="tf-btn" onClick={onRetry}>Reintentar</button>
+        <a className="tf-btn tf-btn-ghost" href="/dashboard">Ir a mis workspaces</a></>}>
+      {error instanceof Error ? error.message : 'Error inesperado.'}
+    </ErrorScreen>
+  );
 }
 
 export function ErrorAlert({ message, onRetry }: { message: string | null; onRetry?: () => void }) {
@@ -161,24 +199,30 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
   );
 }
 
+/** Título de la pestaña: las páginas son de cliente y un title de metadata pisaría este tras hidratar. */
+export function useDocumentTitle(title: string) {
+  useEffect(() => { document.title = title ? `${title} · JiraKlone` : 'JiraKlone'; }, [title]);
+}
+
 /** Marco de las pantallas de login y registro (panel de marca + formulario). */
-export function AuthFrame({ children }: { children: ReactNode }) {
+export function AuthFrame({ children, title }: { children: ReactNode; title: string }) {
+  useDocumentTitle(title);
   return (
     <div className="tf-auth">
-      <div className="tf-auth-art">
+      <div className="tf-auth-art" aria-hidden="true">
         <div className="tf-logo" style={{ padding: 0 }}><span className="tf-logo-mark">J</span>JiraKlone</div>
         <div>
           <h2>Planificá, seguí y entregá el trabajo de tu equipo.</h2>
           <p>Workspaces, proyectos y tableros Kanban con roles, comentarios, labels y actividad en tiempo real.</p>
           <ul>
             <li>Tableros Kanban con drag &amp; drop</li>
-            <li>Roles OWNER, ADMIN, MEMBER y GUEST por workspace</li>
+            <li>Roles de propietario, admin, miembro e invitado</li>
             <li>Comentarios, labels, historial y notificaciones</li>
           </ul>
         </div>
         <span style={{ color: 'var(--sidebar-muted)', fontSize: 12 }}>Next.js · Express · Prisma · Supabase</span>
       </div>
-      <div className="tf-auth-form"><div className="tf-auth-box"><div className="tf-logo tf-auth-mobile-logo" style={{ padding: 0, color: 'var(--text)' }}><span className="tf-logo-mark">J</span>JiraKlone</div>{children}</div></div>
+      <main className="tf-auth-form"><div className="tf-auth-box"><div className="tf-logo tf-auth-mobile-logo" style={{ padding: 0, color: 'var(--text)' }}><span className="tf-logo-mark">J</span>JiraKlone</div>{children}</div></main>
     </div>
   );
 }

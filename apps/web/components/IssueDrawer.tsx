@@ -236,7 +236,7 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
             <div className="tf-field">
               <label className="tf-label" htmlFor="issue-status">Estado</label>
               <select id="issue-status" className="tf-select" value={issue.status_id ?? ''} disabled={!movable}
-                title={movable ? undefined : 'Solo OWNER o ADMIN cambian el estado'}
+                title={movable ? undefined : 'Solo propietarios y admins cambian el estado'}
                 onChange={(e) => patch({ status_id: e.target.value || null })}>
                 {!issue.status_id && <option value="">Sin estado</option>}
                 {statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -254,7 +254,7 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Avatar person={memberOf(issue.assignee_id)} />
                 <select id="issue-assignee" className="tf-select" value={issue.assignee_id ?? ''} disabled={!movable}
-                  title={movable ? undefined : 'Solo OWNER o ADMIN asignan issues'}
+                  title={movable ? undefined : 'Solo propietarios y admins asignan issues'}
                   onChange={(e) => patch({ assignee_id: e.target.value || null })}>
                   <option value="">Sin asignar</option>
                   {members.filter((m) => m.role !== 'GUEST').map((m) => <option key={m.user_id} value={m.user_id}>{personName(m.profile)}</option>)}

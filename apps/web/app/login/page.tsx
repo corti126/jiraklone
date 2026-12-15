@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useState } from 'react';
 import { AuthFrame } from '../../components/tf';
+import { translateAuthError } from '../../lib/api';
 import { useAuthContext } from '../../hooks/AuthContext';
 
 export default function LoginPage() {
@@ -13,6 +14,9 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [expired, setExpired] = useState(false);
+
+  useEffect(() => { setExpired(new URLSearchParams(window.location.search).has('expired')); }, []);
 
   useEffect(() => { if (!isLoading && token) router.replace('/dashboard'); }, [isLoading, token, router]);
 
@@ -23,20 +27,19 @@ export default function LoginPage() {
     const { error: err } = await signIn(email.trim(), password);
     setBusy(false);
     if (err) {
-      setError(/invalid login credentials/i.test(err.message) ? 'Email o contraseña incorrectos.'
-        : /email not confirmed/i.test(err.message) ? 'Tenés que confirmar tu email antes de iniciar sesión.'
-        : err.message || 'No se pudo iniciar sesión.');
+      setError(translateAuthError(err.message));
       return;
     }
     router.push('/dashboard');
   }
 
   return (
-    <AuthFrame>
+    <AuthFrame title="Iniciar sesión">
       <div>
         <h1>Iniciar sesión</h1>
         <p className="tf-muted" style={{ margin: '4px 0 0' }}>Bienvenido de nuevo.</p>
       </div>
+      {expired && !error && <div className="tf-alert tf-alert-info" role="status" style={{ margin: 0 }}>Tu sesión expiró. Volvé a iniciar sesión para continuar.</div>}
       {(error || configError) && <div className="tf-alert tf-alert-error" role="alert" style={{ margin: 0 }}>{error || configError}</div>}
       <form onSubmit={submit} style={{ display: 'grid', gap: 14 }}>
         <div className="tf-field">
@@ -49,7 +52,7 @@ export default function LoginPage() {
           <input id="password" className="tf-input tf-input-lg" type="password" autoComplete="current-password" required
             value={password} onChange={(e) => setPassword(e.target.value)} />
         </div>
-        <button className="tf-btn tf-btn-block" disabled={busy || !email || !password}>{busy ? 'Ingresando…' : 'Iniciar sesión'}</button>
+        <button className="tf-btn tf-btn-block" disabled={busy} aria-busy={busy}>{busy ? 'Ingresando…' : 'Iniciar sesión'}</button>
       </form>
       <p className="tf-muted" style={{ margin: 0, textAlign: 'center' }}>¿No tenés cuenta? <Link href="/register">Registrate</Link></p>
     </AuthFrame>

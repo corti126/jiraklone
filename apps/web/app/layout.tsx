@@ -1,25 +1,20 @@
-'use client';
+import type { Metadata, Viewport } from 'next';
+import { ReactNode } from 'react';
+import { Providers } from '../components/Providers';
+import './globals.css';
 
-import React from 'react'
-import { AuthProvider } from '../hooks/AuthContext'
-import { ErrorBoundary } from '../components/ui/ErrorBoundary'
-import './globals.css'
+// El título lo pone cada pantalla con useDocumentTitle: un title de metadata aquí se aplica
+// después de la hidratación y pisaría el de la página.
+export const metadata: Metadata = { applicationName: 'JiraKlone' };
 
+export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="es">
-      <head>
-        <title>JiraKlone</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-      </head>
       <body>
-        <ErrorBoundary>
-          <AuthProvider>
-            {children}
-          </AuthProvider>
-        </ErrorBoundary>
+        <Providers>{children}</Providers>
       </body>
     </html>
-  )
+  );
 }

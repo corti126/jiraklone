@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import type { Session } from '@supabase/supabase-js';
 import { getSupabaseClient, isSupabaseConfigured, SUPABASE_CONFIG_ERROR } from '../lib/supabaseClient';
 import { API_BASE_URL } from '../lib/config';
+import { markLoggingOut } from '../lib/api';
 
 /**
  * Autenticación del frontend: Supabase Auth mediante @supabase/supabase-js
@@ -135,6 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [configured]);
 
   const signOut = useCallback<AuthContextType['signOut']>(async () => {
+    markLoggingOut();
     if (configured) {
       const { error } = await getSupabaseClient().auth.signOut();
       if (error) console.error('Error al cerrar sesión:', error.message);

@@ -4,7 +4,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { FormEvent, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { AppShell } from '../../../../../components/AppShell';
 import { IssueDrawer } from '../../../../../components/IssueDrawer';
-import { Avatar, Empty, ErrorAlert, Icon, LabelChip, PriorityTag, Skeleton } from '../../../../../components/tf';
+import { Avatar, Empty, ErrorAlert, Icon, LabelChip, LoadFailure, PriorityTag, Skeleton } from '../../../../../components/tf';
 import { useAuthContext } from '../../../../../hooks/AuthContext';
 import {
   apiFetch, canEditIssues, canManage, canMoveIssues, Issue, Label, Member, Priority, PRIORITIES, PRIORITY_LABEL, Status,
@@ -41,6 +41,7 @@ function BoardPage() {
   const [labels, setLabels] = useState<Label[]>([]);
   const [issueLabels, setIssueLabels] = useState<Record<string, string[]>>({});
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   // El issue abierto se guarda aparte de la lista: no se cierra si un filtro lo oculta
   // ni depende de que esté entre los 100 primeros. La URL (?issue=) es la fuente de verdad.
@@ -70,6 +71,7 @@ function BoardPage() {
   }, [debounced, prio, mine, user?.id]);
 
   const loadMeta = useCallback(async () => {
+    setLoadError(null);
     try {
       const ws = `/api/workspaces/${workspaceId}`;
       const [w, pr, st, mb, lb, il] = await Promise.all([
@@ -90,7 +92,7 @@ function BoardPage() {
       for (const { issue_id, label_id } of il.items) (map[issue_id] ??= []).push(label_id);
       setIssueLabels(map);
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError(e);
     }
   }, [base, workspaceId, projectId]);
 
@@ -99,7 +101,7 @@ function BoardPage() {
       const r = await apiFetch<{ issues: Issue[] }>(`${base}/issues?${issuesQuery}`);
       setIssues(r.issues);
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError(e);
     }
   }, [base, issuesQuery]);
 
@@ -116,7 +118,7 @@ function BoardPage() {
     let cancelled = false;
     apiFetch<{ issue: Issue }>(`${base}/issues/${openId}`)
       .then((r) => { if (!cancelled) setOpenIssueObj(r.issue.is_active === false ? null : r.issue); })
-      .catch((e) => { if (!cancelled) setError((e as Error).message); });
+      .catch((e) => { if (!cancelled) { setError((e as Error).message); openIssue(null); } });
     return () => { cancelled = true; };
   }, [openId, issues, openIssueObj?.id, base, token]);
   const openIssue = (id: string | null) => {
@@ -204,6 +206,7 @@ function BoardPage() {
       wide
       crumbs={[{ href: '/dashboard', label: 'Workspaces' }, { href: `/w/${workspaceId}`, label: wsName || '…' }, { label: project?.name ?? '…' }]}
     >
+      {loadError ? <LoadFailure error={loadError} what="El proyecto" onRetry={() => { void loadMeta(); void loadIssues(); }} /> : (<>
       <div className="tf-page-head" style={{ marginBottom: 14 }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -236,7 +239,7 @@ function BoardPage() {
         {filtersOn && <button className="tf-link-btn" onClick={() => { setSearch(''); setPrio(''); setLabelFilter(''); setMine(false); }}>Limpiar filtros</button>}
         <span style={{ flex: 1 }} />
         {issues && <span className="tf-faint">{visible.length} issue{visible.length === 1 ? '' : 's'}</span>}
-        {role === 'MEMBER' && <span className="tf-faint" title="Contrato de la API">· Mover tarjetas: OWNER/ADMIN</span>}
+        {role === 'MEMBER' && <span className="tf-faint">· Solo propietarios y admins mueven tarjetas</span>}
       </div>
 
       <ErrorAlert message={error} />
@@ -246,7 +249,7 @@ function BoardPage() {
           <Empty icon="board" title="Este proyecto todavía no tiene columnas">
             {canManage(role) ? (
               <button className="tf-btn" style={{ marginTop: 8 }} disabled={busy} onClick={createDefaultColumns}>Crear To Do · In Progress · Done</button>
-            ) : <p className="tf-faint">Un OWNER o ADMIN tiene que crearlas.</p>}
+            ) : <p className="tf-faint">Un propietario o admin tiene que crearlas.</p>}
           </Empty>
         </div>
       )}
@@ -358,6 +361,7 @@ function BoardPage() {
           onChanged={onIssueChanged}
         />
       )}
+      </>)}
     </AppShell>
   );
 }

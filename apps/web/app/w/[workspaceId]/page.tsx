@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from '../../../components/AppShell';
-import { Avatar, Empty, ErrorAlert, Icon, Modal, PriorityTag, RoleChip, Skeleton } from '../../../components/tf';
+import { Avatar, Empty, Icon, LoadFailure, Modal, PriorityTag, RoleChip, Skeleton } from '../../../components/tf';
 import { useAuthContext } from '../../../hooks/AuthContext';
 import {
   apiFetch, canManage, describeActivity, personName, PRIORITIES, PRIORITY_LABEL, timeAgo, WorkspaceSummary,
@@ -20,7 +20,7 @@ export default function WorkspacePage() {
   const [wsName, setWsName] = useState('');
   const [role, setRole] = useState<string>();
   const [summary, setSummary] = useState<WorkspaceSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ name: '', project_key: '', description: '' });
   const [formError, setFormError] = useState<string | null>(null);
@@ -42,7 +42,7 @@ export default function WorkspacePage() {
       setRole(ws.user_role);
       setSummary(sum);
     } catch (e) {
-      if (current.current === workspaceId) setError((e as Error).message);
+      if (current.current === workspaceId) setError(e);
     }
   }, [workspaceId]);
 
@@ -71,6 +71,7 @@ export default function WorkspacePage() {
 
   return (
     <AppShell workspaceId={workspaceId} navKey={navKey} crumbs={[{ href: '/dashboard', label: 'Workspaces' }, { label: wsName || '…' }]}>
+      {error ? <LoadFailure error={error} what="El workspace" onRetry={load} /> : (<>
       <div className="tf-page-head">
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -86,7 +87,6 @@ export default function WorkspacePage() {
         )}
       </div>
 
-      <ErrorAlert message={error} onRetry={load} />
 
       <div className="tf-grid tf-grid-stats" style={{ marginBottom: 16 }}>
         <Stat icon="folder" label="Proyectos" value={t?.projects} />
@@ -102,7 +102,7 @@ export default function WorkspacePage() {
             {!summary && <div className="tf-card-body"><Skeleton h={14} /><Skeleton h={14} w="70%" style={{ marginTop: 10 }} /></div>}
             {summary?.projects.length === 0 && (
               <Empty icon="board" title="Sin proyectos todavía">
-                <p className="tf-faint">{canManage(role) ? 'Creá un proyecto para empezar a cargar issues.' : 'Un OWNER o ADMIN puede crear el primero.'}</p>
+                <p className="tf-faint">{canManage(role) ? 'Creá un proyecto para empezar a cargar issues.' : 'Un propietario o admin puede crear el primero.'}</p>
               </Empty>
             )}
             {summary?.projects.map((p) => {
@@ -211,6 +211,7 @@ export default function WorkspacePage() {
           </form>
         </Modal>
       )}
+      </>)}
     </AppShell>
   );
 }

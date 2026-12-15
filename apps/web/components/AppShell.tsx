@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthContext } from '../hooks/AuthContext';
 import { apiFetch, Notification, Project, timeAgo, Workspace } from '../lib/api';
-import { Avatar, Icon } from './tf';
+import { Avatar, Icon, useDocumentTitle } from './tf';
 
 export interface Crumb { href?: string; label: string }
 
@@ -25,12 +25,25 @@ export function AppShell({
   const [navOpen, setNavOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsError, setProjectsError] = useState(false);
+  const menuBtn = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!isLoading && !token) router.replace('/login');
   }, [isLoading, token, router]);
 
   useEffect(() => { setNavOpen(false); }, [pathname]);
+
+  // Título de pestaña desde las migas: lo más específico primero ("Proyecto · Workspace · JiraKlone").
+  useDocumentTitle([...crumbs].reverse().map((c) => c.label).filter((l) => l && l !== '…').join(' · '));
+
+  // Menú móvil: Escape lo cierra y devuelve el foco al botón que lo abrió.
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setNavOpen(false); menuBtn.current?.focus(); } };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [navOpen]);
 
   useEffect(() => {
     if (!token) return;
@@ -41,20 +54,24 @@ export function AppShell({
     if (!token || !workspaceId) { setProjects([]); return; }
     let cancelled = false; // al cambiar de workspace, ignorar la respuesta del anterior
     apiFetch<{ projects: Project[] }>(`/api/workspaces/${workspaceId}/projects`)
-      .then((r) => { if (!cancelled) setProjects(r.projects); })
-      .catch(() => { if (!cancelled) setProjects([]); });
+      .then((r) => { if (!cancelled) { setProjects(r.projects); setProjectsError(false); } })
+      .catch(() => { if (!cancelled) { setProjects([]); setProjectsError(true); } });
     return () => { cancelled = true; };
   }, [token, workspaceId, navKey]);
 
   if (configError) return <main className="tf-center"><div className="tf-alert tf-alert-error">{configError}</div></main>;
-  if (isLoading || !token) return <main className="tf-center"><div className="tf-spinner" /></main>;
+  if (isLoading || !token) return <main className="tf-center"><div className="tf-spinner" role="status" aria-label="Cargando" /></main>;
 
   const me = user ? { id: user.id, email: user.email ?? '' } : null;
-  const active = (href: string, exact = false) => (exact ? pathname === href : pathname?.startsWith(href)) ? ' active' : '';
+  const isActive = (href: string, exact = false) => !!(exact ? pathname === href : pathname?.startsWith(href));
+  const navProps = (href: string, exact = false) => (isActive(href, exact)
+    ? { className: 'tf-nav-item active', 'aria-current': 'page' as const }
+    : { className: 'tf-nav-item' });
 
   return (
     <div className={`tf-app${navOpen ? ' nav-open' : ''}`}>
-      <aside className="tf-sidebar" aria-label="Barra lateral">
+      <a href="#contenido" className="tf-skip">Saltar al contenido</a>
+      <aside className="tf-sidebar" id="tf-sidebar" aria-label="Barra lateral">
         <Link href="/dashboard" className="tf-logo"><span className="tf-logo-mark">J</span>JiraKlone</Link>
 
         {workspaces.length > 0 && (
@@ -72,15 +89,15 @@ export function AppShell({
         )}
 
         <nav className="tf-nav-scroll" aria-label="Navegación principal">
-          <Link href="/dashboard" className={`tf-nav-item${active('/dashboard', true)}`}><Icon name="grid" />Workspaces</Link>
+          <Link href="/dashboard" {...navProps('/dashboard', true)}><Icon name="grid" />Workspaces</Link>
           {workspaceId && (
             <>
-              <Link href={`/w/${workspaceId}`} className={`tf-nav-item${active(`/w/${workspaceId}`, true)}`}><Icon name="home" />Resumen</Link>
-              <Link href={`/w/${workspaceId}/settings`} className={`tf-nav-item${active(`/w/${workspaceId}/settings`)}`}><Icon name="users" />Miembros y labels</Link>
+              <Link href={`/w/${workspaceId}`} {...navProps(`/w/${workspaceId}`, true)}><Icon name="home" />Resumen</Link>
+              <Link href={`/w/${workspaceId}/settings`} {...navProps(`/w/${workspaceId}/settings`)}><Icon name="users" />Miembros y labels</Link>
               <div className="tf-nav-label">Proyectos</div>
-              {projects.length === 0 && <span className="tf-nav-item" style={{ color: 'var(--sidebar-muted)' }}>Sin proyectos</span>}
+              {projects.length === 0 && <span className="tf-nav-item" style={{ color: 'var(--sidebar-muted)' }}>{projectsError ? 'No se pudieron cargar' : 'Sin proyectos'}</span>}
               {projects.map((p) => (
-                <Link key={p.id} href={`/w/${workspaceId}/p/${p.id}`} className={`tf-nav-item${active(`/w/${workspaceId}/p/${p.id}`)}`}>
+                <Link key={p.id} href={`/w/${workspaceId}/p/${p.id}`} {...navProps(`/w/${workspaceId}/p/${p.id}`)} title={p.name}>
                   <span className="tf-nav-key">{p.project_key}</span>
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
                 </Link>
@@ -104,21 +121,21 @@ export function AppShell({
 
       <div className="tf-main">
         <header className="tf-topbar">
-          <button className="tf-icon-btn tf-menu-btn" aria-label="Abrir menú" onClick={() => setNavOpen(true)}><Icon name="menu" size={18} /></button>
+          <button ref={menuBtn} className="tf-icon-btn tf-menu-btn" aria-label="Menú" aria-expanded={navOpen} aria-controls="tf-sidebar" onClick={() => setNavOpen(!navOpen)}><Icon name="menu" size={18} /></button>
           <nav className="tf-crumbs" aria-label="Migas de pan">
             {crumbs.map((c, i) => (
               <span key={i} style={{ display: 'inline-flex', gap: 6, minWidth: 0 }}>
-                {i > 0 && <span className="sep">/</span>}
+                {i > 0 && <span className="sep" aria-hidden="true">/</span>}
                 {c.href && i < crumbs.length - 1
                   ? <Link href={c.href}>{c.label}</Link>
-                  : <span className="current" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.label}</span>}
+                  : <span className="current" aria-current={i === crumbs.length - 1 ? 'page' : undefined} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.label}</span>}
               </span>
             ))}
           </nav>
           {actions}
           <NotificationsBell />
         </header>
-        <main className={`tf-page${wide ? ' tf-page-wide' : ''}`}>{children}</main>
+        <main id="contenido" tabIndex={-1} className={`tf-page${wide ? ' tf-page-wide' : ''}`}>{children}</main>
       </div>
     </div>
   );
@@ -129,12 +146,14 @@ function NotificationsBell() {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Notification[]>([]);
   const [unread, setUnread] = useState(0);
+  const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
 
   const load = useCallback(() => {
     apiFetch<{ notifications: Notification[]; unread: number }>('/api/notifications')
-      .then((r) => { setItems(r.notifications); setUnread(r.unread); })
-      .catch(() => undefined);
+      .then((r) => { setItems(r.notifications); setUnread(r.unread); setError(null); })
+      .catch((e: Error) => setError(e.message));
   }, []);
 
   useEffect(() => {
@@ -146,11 +165,14 @@ function NotificationsBell() {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); trigger.current?.focus(); } };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
   }, [open]);
 
   async function openItem(n: Notification) {
+    // Marcar como leída es secundario: si falla, igual se navega al issue.
     if (!n.is_read) await apiFetch(`/api/notifications/${n.id}/read`, { method: 'PATCH' }).catch(() => undefined);
     setOpen(false);
     load();
@@ -158,29 +180,33 @@ function NotificationsBell() {
   }
 
   async function readAll() {
-    await apiFetch('/api/notifications/read-all', { method: 'POST' }).catch(() => undefined);
+    await apiFetch('/api/notifications/read-all', { method: 'POST' }).catch((e: Error) => setError(e.message));
     load();
   }
 
   return (
-    <div ref={ref} style={{ position: 'relative' }}>
-      <button className="tf-icon-btn" aria-label={`Notificaciones (${unread} sin leer)`} onClick={() => { setOpen(!open); if (!open) load(); }}>
+    <div ref={ref} style={{ position: 'relative' }}
+      // Solo si el foco va a otro elemento: en Safari el click no enfoca botones (relatedTarget null) y cerraría antes del click.
+      onBlur={(e) => { const to = e.relatedTarget as Node | null; if (open && to && !ref.current?.contains(to)) setOpen(false); }}>
+      <button ref={trigger} className="tf-icon-btn" aria-expanded={open} aria-controls="tf-notif-panel" aria-label={`Notificaciones (${unread} sin leer)`} onClick={() => { setOpen(!open); if (!open) load(); }}>
         <Icon name="bell" size={18} />
         {unread > 0 && <span className="tf-badge-dot">{unread > 9 ? '9+' : unread}</span>}
       </button>
       {open && (
-        <div className="tf-popover" role="dialog" aria-label="Notificaciones">
+        <div className="tf-popover" id="tf-notif-panel" role="region" aria-label="Notificaciones">
           <div className="tf-popover-head">
             <h3>Notificaciones</h3>
             {unread > 0 && <button className="tf-link-btn" onClick={readAll}>Marcar todo como leído</button>}
           </div>
-          {items.length === 0
+          {error && <div className="tf-alert tf-alert-error" role="alert" style={{ margin: 12 }}>{error}</div>}
+          {!error && items.length === 0
             ? <div className="tf-empty" style={{ padding: 24 }}><p className="tf-faint">No tenés notificaciones.</p></div>
             : items.map((n) => (
-              <div key={n.id} className={`tf-notif${n.is_read ? '' : ' unread'}`} onClick={() => openItem(n)}>
+              <button type="button" key={n.id} className={`tf-notif${n.is_read ? '' : ' unread'}`} onClick={() => openItem(n)}>
+                {!n.is_read && <span className="sr-only">No leída: </span>}
                 {n.content}
                 <small>{timeAgo(n.createdAt)}</small>
-              </div>
+              </button>
             ))}
         </div>
       )}

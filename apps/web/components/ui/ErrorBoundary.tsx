@@ -44,31 +44,29 @@ interface DefaultErrorFallbackProps {
 }
 
 function DefaultErrorFallback({ error }: DefaultErrorFallbackProps) {
+  return <CrashScreen message={error?.message} onRetry={() => window.location.reload()} />;
+}
+
+/** Pantalla de error inesperado (clases tf-*). También la usa app/error.tsx. */
+export function CrashScreen({ message, onRetry }: { message?: string; onRetry: () => void }) {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50">
-      <div className="max-w-md w-full p-8 text-center">
-        <div className="mb-4">
-          <svg className="w-16 h-16 mx-auto text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
+    <main className="tf-center" style={{ padding: 20 }}>
+      <div className="tf-card tf-error-screen" style={{ maxWidth: 460, width: '100%' }}>
+        <div className="tf-empty">
+          <h1 style={{ fontSize: '1.25rem' }}>Algo salió mal</h1>
+          <p className="tf-muted">Se produjo un error inesperado. Probá de nuevo; si sigue pasando, recargá la página.</p>
+          <div className="tf-error-actions">
+            <button type="button" className="tf-btn" onClick={onRetry}>Reintentar</button>
+            <a className="tf-btn tf-btn-ghost" href="/dashboard">Ir a mis workspaces</a>
+          </div>
+          {message && (
+            <details style={{ marginTop: 16, textAlign: 'left' }}>
+              <summary className="tf-faint" style={{ cursor: 'pointer' }}>Detalles técnicos</summary>
+              <pre className="tf-mono" style={{ whiteSpace: 'pre-wrap', margin: '8px 0 0' }}>{message}</pre>
+            </details>
+          )}
         </div>
-        <h1 className="text-2xl font-bold text-gray-900 mb-2">Algo salió mal</h1>
-        <p className="text-gray-600 mb-4">
-          Se produjo un error inesperado en la aplicación.
-        </p>
-        {error && (
-          <details className="text-left text-sm bg-gray-100 rounded-lg p-4 mb-4 overflow-auto max-h-48">
-            <summary className="font-medium cursor-pointer">Ver detalles técnicos</summary>
-            <pre className="mt-2 text-red-600 whitespace-pre-wrap">{error.message}</pre>
-          </details>
-        )}
-        <button
-          onClick={() => window.location.reload()}
-          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-        >
-          Recargar la página
-        </button>
       </div>
-    </div>
+    </main>
   );
 }
