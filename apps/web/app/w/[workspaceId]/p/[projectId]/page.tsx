@@ -1,60 +1,137 @@
 'use client';
 
-import { useParams } from 'next/navigation';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { FormEvent, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { AppShell } from '../../../../../components/AppShell';
+import { IssueDrawer } from '../../../../../components/IssueDrawer';
+import { Avatar, Empty, ErrorAlert, Icon, LabelChip, PriorityTag, Skeleton } from '../../../../../components/tf';
 import { useAuthContext } from '../../../../../hooks/AuthContext';
-import { apiFetch, canManage, Issue, PRIORITIES, Status } from '../../../../../lib/api';
+import {
+  apiFetch, canEditIssues, canManage, canMoveIssues, Issue, Label, Member, Priority, PRIORITIES, PRIORITY_LABEL, Status,
+} from '../../../../../lib/api';
 
-const DEFAULT_COLUMNS = ['To Do', 'In Progress', 'Done'];
+const DEFAULT_COLUMNS = [
+  { name: 'To Do', color: '#98a2b3' },
+  { name: 'In Progress', color: '#5b5bd6' },
+  { name: 'Done', color: '#079455' },
+];
 const NO_STATUS = '__none__';
 
 /**
- * Tablero Kanban de un proyecto: columnas = project_status (GET .../statuses),
- * tarjetas = issues (GET .../issues). Mover una tarjeta = PATCH status_id.
+ * Tablero Kanban de un proyecto. Columnas = project_status, tarjetas = issues.
+ * Filtros de búsqueda, prioridad y asignado se resuelven en la API (GET .../issues);
+ * el de label, en el cliente con los pares issue/label del workspace.
+ * Mover una tarjeta = PATCH status_id (la API solo lo permite a OWNER/ADMIN).
  */
-export default function BoardPage() {
+export default function BoardRoute() {
+  return <Suspense fallback={null}><BoardPage /></Suspense>;
+}
+
+function BoardPage() {
   const { workspaceId, projectId } = useParams<{ workspaceId: string; projectId: string }>();
-  const { token } = useAuthContext();
+  const { token, user } = useAuthContext();
   const base = `/api/workspaces/${workspaceId}/projects/${projectId}`;
 
   const [wsName, setWsName] = useState('');
   const [role, setRole] = useState<string>();
-  const [project, setProject] = useState<{ name: string; project_key: string } | null>(null);
+  const [project, setProject] = useState<{ name: string; project_key: string; description?: string | null } | null>(null);
   const [statuses, setStatuses] = useState<Status[]>([]);
   const [issues, setIssues] = useState<Issue[] | null>(null);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [labels, setLabels] = useState<Label[]>([]);
+  const [issueLabels, setIssueLabels] = useState<Record<string, string[]>>({});
   const [error, setError] = useState<string | null>(null);
-  const [newIssue, setNewIssue] = useState({ title: '', priority: 'medium' as Issue['priority'] });
-  const [editing, setEditing] = useState<Issue | null>(null);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // El issue abierto se guarda aparte de la lista: no se cierra si un filtro lo oculta
+  // ni depende de que esté entre los 100 primeros. La URL (?issue=) es la fuente de verdad.
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  // Copia local de ?issue=: router.replace es asíncrono y, al archivar, un openId viejo pediría el issue ya archivado (404).
+  const [openId, setOpenId] = useState(searchParams.get('issue'));
+  useEffect(() => setOpenId(searchParams.get('issue')), [searchParams]);
+  const [openIssueObj, setOpenIssueObj] = useState<Issue | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [quickAdd, setQuickAdd] = useState<{ col: string; title: string; priority: Priority } | null>(null);
+  const [search, setSearch] = useState('');
+  const [debounced, setDebounced] = useState('');
+  const [prio, setPrio] = useState('');
+  const [labelFilter, setLabelFilter] = useState('');
+  const [mine, setMine] = useState(false);
 
-  const load = useCallback(async () => {
+  useEffect(() => { const t = setTimeout(() => setDebounced(search.trim()), 250); return () => clearTimeout(t); }, [search]);
+
+  const issuesQuery = useMemo(() => {
+    const q = new URLSearchParams({ limit: '100', is_active: 'true' });
+    if (debounced) q.set('search', debounced);
+    if (prio) q.set('priority', prio);
+    if (mine && user?.id) q.set('assignee_id', user.id);
+    return q.toString();
+  }, [debounced, prio, mine, user?.id]);
+
+  const loadMeta = useCallback(async () => {
     try {
-      const [ws, pr, st, is] = await Promise.all([
-        apiFetch<{ workspace: { name: string }; user_role: string }>(`/api/workspaces/${workspaceId}`),
-        apiFetch<{ project: { name: string; project_key: string } }>(base),
+      const ws = `/api/workspaces/${workspaceId}`;
+      const [w, pr, st, mb, lb, il] = await Promise.all([
+        apiFetch<{ workspace: { name: string }; user_role: string }>(ws),
+        apiFetch<{ project: { name: string; project_key: string; description?: string | null } }>(base),
         apiFetch<{ statuses: Status[] }>(`${base}/statuses`),
-        apiFetch<{ issues: Issue[] }>(`${base}/issues?limit=100`),
+        apiFetch<{ members: Member[] }>(`${ws}/members`),
+        apiFetch<{ labels: Label[] }>(`${ws}/labels`),
+        apiFetch<{ items: { issue_id: string; label_id: string }[] }>(`${ws}/issue-labels?project_id=${projectId}`),
       ]);
-      setWsName(ws.workspace.name);
-      setRole(ws.user_role);
+      setWsName(w.workspace.name);
+      setRole(w.user_role);
       setProject(pr.project);
       setStatuses(st.statuses);
-      setIssues(is.issues);
+      setMembers(mb.members);
+      setLabels(lb.labels);
+      const map: Record<string, string[]> = {};
+      for (const { issue_id, label_id } of il.items) (map[issue_id] ??= []).push(label_id);
+      setIssueLabels(map);
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [base, workspaceId]);
+  }, [base, workspaceId, projectId]);
 
-  useEffect(() => { if (token) void load(); }, [token, load]);
+  const loadIssues = useCallback(async () => {
+    try {
+      const r = await apiFetch<{ issues: Issue[] }>(`${base}/issues?${issuesQuery}`);
+      setIssues(r.issues);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [base, issuesQuery]);
+
+  useEffect(() => { if (token) void loadMeta(); }, [token, loadMeta]);
+  useEffect(() => { if (token) void loadIssues(); }, [token, loadIssues]);
+
+  // ?issue=<id> abre el detalle (tarjetas, resumen y notificaciones, aun en la misma página)
+  useEffect(() => {
+    if (!openId) { setOpenIssueObj(null); return; }
+    if (openIssueObj?.id === openId) return;
+    const fromList = issues?.find((i) => i.id === openId);
+    if (fromList) { setOpenIssueObj(fromList); return; }
+    if (!token) return;
+    let cancelled = false;
+    apiFetch<{ issue: Issue }>(`${base}/issues/${openId}`)
+      .then((r) => { if (!cancelled) setOpenIssueObj(r.issue.is_active === false ? null : r.issue); })
+      .catch((e) => { if (!cancelled) setError((e as Error).message); });
+    return () => { cancelled = true; };
+  }, [openId, issues, openIssueObj?.id, base, token]);
+  const openIssue = (id: string | null) => {
+    setOpenId(id);
+    const q = new URLSearchParams(searchParams.toString());
+    if (id) q.set('issue', id); else q.delete('issue');
+    const qs = q.toString();
+    router.replace(qs ? `?${qs}` : window.location.pathname, { scroll: false });
+  };
 
   async function run(fn: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
     try {
       await fn();
-      await load();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -64,140 +141,222 @@ export default function BoardPage() {
 
   const createDefaultColumns = () =>
     run(async () => {
-      for (const [position, name] of DEFAULT_COLUMNS.entries()) {
-        await apiFetch(`${base}/statuses`, { method: 'POST', body: { name, position } });
+      for (const [position, c] of DEFAULT_COLUMNS.entries()) {
+        await apiFetch(`${base}/statuses`, { method: 'POST', body: { name: c.name, color: c.color, position } });
       }
+      await loadMeta();
     });
 
-  const createIssue = (e: FormEvent) => {
+  const submitQuickAdd = (e: FormEvent) => {
     e.preventDefault();
+    if (!quickAdd?.title.trim()) return;
+    const { col, title, priority } = quickAdd;
     return run(async () => {
       await apiFetch(`${base}/issues`, {
         method: 'POST',
-        body: { title: newIssue.title.trim(), priority: newIssue.priority, status_id: statuses[0]?.id },
+        body: { title: title.trim(), priority, status_id: col === NO_STATUS ? undefined : col },
       });
-      setNewIssue({ title: '', priority: 'medium' });
+      setQuickAdd({ col, title: '', priority: 'medium' });
+      await loadIssues();
     });
   };
 
-  const moveIssue = (issueId: string, statusId: string | null) => {
+  const moveIssue = (issueId: string, statusId: string) => {
     const issue = issues?.find((i) => i.id === issueId);
     if (!issue || issue.status_id === statusId) return;
-    setIssues((prev) => prev?.map((i) => (i.id === issueId ? { ...i, status_id: statusId } : i)) ?? null);
-    void run(() => apiFetch(`${base}/issues/${issueId}`, { method: 'PATCH', body: { status_id: statusId } }));
-  };
-
-  const saveEdit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!editing) return;
-    const { id, title, description, priority, status_id } = editing;
-    return run(async () => {
-      await apiFetch(`${base}/issues/${id}`, {
-        method: 'PATCH',
-        body: { title: title.trim(), description: description || null, priority, status_id },
-      });
-      setEditing(null);
+    const previousStatus = issue.status_id;
+    const setStatus = (value: string | null) =>
+      setIssues((prev) => prev?.map((i) => (i.id === issueId ? { ...i, status_id: value } : i)) ?? null);
+    setStatus(statusId);
+    void run(async () => {
+      try {
+        await apiFetch(`${base}/issues/${issueId}`, { method: 'PATCH', body: { status_id: statusId } });
+      } catch (e) {
+        setStatus(previousStatus); // revertir solo este movimiento optimista
+        throw e;
+      }
     });
   };
 
-  const deleteIssue = () => {
-    if (!editing || !confirm('¿Eliminar este issue?')) return;
-    const id = editing.id;
-    return run(async () => {
-      await apiFetch(`${base}/issues/${id}`, { method: 'DELETE' });
-      setEditing(null);
-    });
+  const onIssueChanged = (changed: Issue | null, labelIds?: string[]) => {
+    if (!changed) { setIssues((prev) => prev?.filter((i) => i.id !== openId) ?? null); setOpenIssueObj(null); return; }
+    setOpenIssueObj(changed);
+    setIssues((prev) => prev?.map((i) => (i.id === changed.id ? changed : i)) ?? null);
+    if (labelIds) setIssueLabels((m) => ({ ...m, [changed.id]: labelIds }));
   };
 
-  const orphan = issues?.filter((i) => !i.status_id || !statuses.some((s) => s.id === i.status_id)) ?? [];
-  const columns: { id: string; name: string }[] = [
-    ...statuses.map((s) => ({ id: s.id, name: s.name })),
-    ...(orphan.length ? [{ id: NO_STATUS, name: 'Sin estado' }] : []),
+  const visible = (issues ?? []).filter((i) => !labelFilter || issueLabels[i.id]?.includes(labelFilter));
+  const orphan = visible.filter((i) => !i.status_id || !statuses.some((s) => s.id === i.status_id));
+  const columns = [
+    ...statuses.map((s) => ({ id: s.id, name: s.name, color: s.color ?? '#98a2b3' })),
+    ...(orphan.length ? [{ id: NO_STATUS, name: 'Sin estado', color: '#d0d5dd' }] : []),
   ];
-  const issuesIn = (colId: string) =>
-    colId === NO_STATUS ? orphan : (issues ?? []).filter((i) => i.status_id === colId);
+  const issuesIn = (colId: string) => (colId === NO_STATUS ? orphan : visible.filter((i) => i.status_id === colId));
+  const memberOf = (id?: string | null) => members.find((m) => m.user_id === id)?.profile ?? null;
+  const labelById = (id: string) => labels.find((l) => l.id === id);
+  const filtersOn = !!(search || prio || labelFilter || mine);
+  const editable = canEditIssues(role);
+  const movable = canMoveIssues(role);
 
   return (
-    <AppShell crumbs={[{ href: `/w/${workspaceId}`, label: wsName || '…' }, { label: project?.name ?? '…' }]}>
-      <h1>{project ? `${project.name} (${project.project_key})` : 'Proyecto'}</h1>
-      {error && <p className="tf-error">{error}</p>}
+    <AppShell
+      workspaceId={workspaceId}
+      wide
+      crumbs={[{ href: '/dashboard', label: 'Workspaces' }, { href: `/w/${workspaceId}`, label: wsName || '…' }, { label: project?.name ?? '…' }]}
+    >
+      <div className="tf-page-head" style={{ marginBottom: 14 }}>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {project && <span className="tf-nav-key" style={{ background: 'var(--accent-soft)', color: 'var(--accent)', fontSize: 12 }}>{project.project_key}</span>}
+            <h1>{project?.name ?? <Skeleton h={28} w={200} />}</h1>
+          </div>
+          {project?.description && <p>{project.description}</p>}
+        </div>
+        {editable && statuses.length > 0 && (
+          <button className="tf-btn" onClick={() => setQuickAdd({ col: statuses[0].id, title: '', priority: 'medium' })}><Icon name="plus" />Nuevo issue</button>
+        )}
+      </div>
+
+      <div className="tf-toolbar">
+        <div className="tf-search">
+          <Icon name="search" />
+          <input className="tf-input" placeholder="Buscar por título…" aria-label="Buscar issues" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <select className="tf-select" aria-label="Filtrar por prioridad" value={prio} onChange={(e) => setPrio(e.target.value)}>
+          <option value="">Todas las prioridades</option>
+          {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
+        </select>
+        {labels.length > 0 && (
+          <select className="tf-select" aria-label="Filtrar por label" value={labelFilter} onChange={(e) => setLabelFilter(e.target.value)}>
+            <option value="">Todas las labels</option>
+            {labels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        )}
+        <button className={`tf-toggle${mine ? ' on' : ''}`} aria-pressed={mine} onClick={() => setMine(!mine)}><Icon name="user" size={14} />Asignados a mí</button>
+        {filtersOn && <button className="tf-link-btn" onClick={() => { setSearch(''); setPrio(''); setLabelFilter(''); setMine(false); }}>Limpiar filtros</button>}
+        <span style={{ flex: 1 }} />
+        {issues && <span className="tf-faint">{visible.length} issue{visible.length === 1 ? '' : 's'}</span>}
+        {role === 'MEMBER' && <span className="tf-faint" title="Contrato de la API">· Mover tarjetas: OWNER/ADMIN</span>}
+      </div>
+
+      <ErrorAlert message={error} />
 
       {issues !== null && statuses.length === 0 && (
-        canManage(role) ? (
-          <p>
-            El proyecto no tiene columnas.{' '}
-            <button className="tf-btn" disabled={busy} onClick={createDefaultColumns}>Crear To Do / In Progress / Done</button>
-          </p>
-        ) : (
-          <p className="tf-muted">El proyecto no tiene columnas; un OWNER o ADMIN debe crearlas.</p>
-        )
+        <div className="tf-card">
+          <Empty icon="board" title="Este proyecto todavía no tiene columnas">
+            {canManage(role) ? (
+              <button className="tf-btn" style={{ marginTop: 8 }} disabled={busy} onClick={createDefaultColumns}>Crear To Do · In Progress · Done</button>
+            ) : <p className="tf-faint">Un OWNER o ADMIN tiene que crearlas.</p>}
+          </Empty>
+        </div>
       )}
 
-      {role !== 'GUEST' && statuses.length > 0 && (
-        <form className="tf-form" onSubmit={createIssue} style={{ marginBottom: '1rem' }}>
-          <input className="tf-input" style={{ flex: 1, minWidth: 220 }} placeholder="Título del nuevo issue" value={newIssue.title} onChange={(e) => setNewIssue({ ...newIssue, title: e.target.value })} required maxLength={500} />
-          <select className="tf-select" value={newIssue.priority} onChange={(e) => setNewIssue({ ...newIssue, priority: e.target.value as Issue['priority'] })}>
-            {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
-          </select>
-          <button className="tf-btn" disabled={busy || !newIssue.title.trim()}>Crear issue</button>
-        </form>
-      )}
-
-      {issues === null ? (
-        <p className="tf-muted">Cargando…</p>
-      ) : (
+      {issues === null && !error && (
         <div className="tf-board">
-          {columns.map((col) => (
-            <section
-              key={col.id}
-              className={`tf-column${dropTarget === col.id ? ' tf-drop' : ''}`}
-              onDragOver={(e) => { if (col.id !== NO_STATUS) { e.preventDefault(); setDropTarget(col.id); } }}
-              onDragLeave={() => setDropTarget(null)}
-              onDrop={(e) => { e.preventDefault(); setDropTarget(null); moveIssue(e.dataTransfer.getData('text/plain'), col.id); }}
-              data-testid={`column-${col.name}`}
-            >
-              <div className="tf-column-head"><span>{col.name}</span><span className="tf-muted">{issuesIn(col.id).length}</span></div>
-              {issuesIn(col.id).map((issue) => (
-                <article
-                  key={issue.id}
-                  className="tf-issue"
-                  draggable={role !== 'GUEST'}
-                  onDragStart={(e) => e.dataTransfer.setData('text/plain', issue.id)}
-                  onClick={() => setEditing({ ...issue })}
-                >
-                  <div className="tf-issue-key">
-                    {project?.project_key}-{issue.issue_number}
-                    <span className={`tf-prio tf-prio-${issue.priority}`}>{issue.priority}</span>
-                  </div>
-                  <div>{issue.title}</div>
-                </article>
-              ))}
-            </section>
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="tf-column" style={{ padding: 12, gap: 8 }}>
+              <Skeleton h={14} w="40%" /><Skeleton h={64} style={{ marginTop: 10 }} /><Skeleton h={64} style={{ marginTop: 8 }} />
+            </div>
           ))}
         </div>
       )}
 
-      {editing && (
-        <div className="tf-modal-bg" onClick={() => setEditing(null)}>
-          <form className="tf-modal" onClick={(e) => e.stopPropagation()} onSubmit={saveEdit}>
-            <strong>{project?.project_key}-{editing.issue_number}</strong>
-            <input className="tf-input" value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} required maxLength={500} disabled={role === 'GUEST'} />
-            <textarea className="tf-textarea" placeholder="Descripción" value={editing.description ?? ''} onChange={(e) => setEditing({ ...editing, description: e.target.value })} disabled={role === 'GUEST'} />
-            <div className="tf-row" style={{ justifyContent: 'flex-start' }}>
-              <select className="tf-select" value={editing.priority} onChange={(e) => setEditing({ ...editing, priority: e.target.value as Issue['priority'] })} disabled={role === 'GUEST'}>
-                {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
-              </select>
-              <select className="tf-select" value={editing.status_id ?? ''} onChange={(e) => setEditing({ ...editing, status_id: e.target.value || null })} disabled={role === 'GUEST'}>
-                {statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-            </div>
-            <div className="tf-row">
-              {role !== 'GUEST' && <button type="button" className="tf-btn tf-btn-danger" onClick={deleteIssue} disabled={busy}>Eliminar</button>}
-              <button type="button" className="tf-btn tf-btn-ghost" onClick={() => setEditing(null)}>Cerrar</button>
-              {role !== 'GUEST' && <button className="tf-btn" disabled={busy}>Guardar</button>}
-            </div>
-          </form>
+      {issues !== null && columns.length > 0 && (
+        <div className="tf-board">
+          {columns.map((col) => {
+            const list = issuesIn(col.id);
+            return (
+              <section
+                key={col.id}
+                className={`tf-column${dropTarget === col.id ? ' tf-drop' : ''}`}
+                aria-label={`Columna ${col.name}`}
+                data-testid={`column-${col.name}`}
+                onDragOver={(e) => { if (movable && col.id !== NO_STATUS) { e.preventDefault(); setDropTarget(col.id); } }}
+                onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropTarget(null); }}
+                onDrop={(e) => { e.preventDefault(); setDropTarget(null); moveIssue(e.dataTransfer.getData('text/plain'), col.id); }}
+              >
+                <div className="tf-column-head">
+                  <span className="tf-chip-dot" style={{ background: col.color }} />
+                  <span>{col.name}</span>
+                  <span className="count">{list.length}</span>
+                  <span style={{ flex: 1 }} />
+                  {editable && (
+                    <button className="tf-icon-btn" style={{ width: 26, height: 26 }} aria-label={`Agregar issue en ${col.name}`}
+                      onClick={() => setQuickAdd({ col: col.id, title: '', priority: 'medium' })}>
+                      <Icon name="plus" size={15} />
+                    </button>
+                  )}
+                </div>
+
+                {quickAdd?.col === col.id && (
+                  <form className="tf-quick-add" onSubmit={submitQuickAdd} style={{ flexDirection: 'column' }}>
+                    <input className="tf-input" autoFocus placeholder="¿Qué hay que hacer?" aria-label="Título del nuevo issue" maxLength={500}
+                      value={quickAdd.title} onChange={(e) => setQuickAdd({ ...quickAdd, title: e.target.value })}
+                      onKeyDown={(e) => { if (e.key === 'Escape') setQuickAdd(null); }} />
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <select className="tf-select" style={{ height: 30, padding: '0 8px' }} aria-label="Prioridad" value={quickAdd.priority}
+                        onChange={(e) => setQuickAdd({ ...quickAdd, priority: e.target.value as Priority })}>
+                        {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
+                      </select>
+                      <button className="tf-btn tf-btn-sm" disabled={busy || !quickAdd.title.trim()}>Crear</button>
+                      <button type="button" className="tf-btn tf-btn-ghost tf-btn-sm" onClick={() => setQuickAdd(null)}>Cancelar</button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="tf-column-body">
+                  {list.length === 0 && quickAdd?.col !== col.id && (
+                    <p className="tf-faint" style={{ textAlign: 'center', margin: '14px 0' }}>{filtersOn ? 'Sin resultados' : 'Sin issues'}</p>
+                  )}
+                  {list.map((issue) => {
+                    const ids = issueLabels[issue.id] ?? [];
+                    return (
+                      <article
+                        key={issue.id}
+                        className={`tf-issue${dragging === issue.id ? ' dragging' : ''}`}
+                        draggable={movable}
+                        tabIndex={0}
+                        aria-label={`${project?.project_key}-${issue.issue_number}: ${issue.title}`}
+                        onDragStart={(e) => { e.dataTransfer.setData('text/plain', issue.id); setDragging(issue.id); }}
+                        onDragEnd={() => setDragging(null)}
+                        onClick={() => openIssue(issue.id)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') openIssue(issue.id); }}
+                      >
+                        <div className="tf-issue-title">{issue.title}</div>
+                        {ids.length > 0 && (
+                          <div className="tf-labels">
+                            {ids.map((id) => { const l = labelById(id); return l ? <LabelChip key={id} label={l} /> : null; })}
+                          </div>
+                        )}
+                        <div className="tf-issue-meta">
+                          <span className="tf-key">{project?.project_key}-{issue.issue_number}</span>
+                          <PriorityTag value={issue.priority} showLabel={false} />
+                          <span className="push"><Avatar person={memberOf(issue.assignee_id)} /></span>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
         </div>
+      )}
+
+      {openIssueObj && project && (
+        <IssueDrawer
+          issue={openIssueObj}
+          projectKey={project.project_key}
+          base={base}
+          role={role}
+          userId={user?.id}
+          statuses={statuses}
+          members={members}
+          labels={labels}
+          issueLabelIds={issueLabels[openIssueObj.id] ?? []}
+          onClose={() => openIssue(null)}
+          onChanged={onIssueChanged}
+        />
       )}
     </AppShell>
   );

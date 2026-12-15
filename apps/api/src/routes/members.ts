@@ -189,12 +189,31 @@ router.post(
         });
       }
 
-      const { user_id: targetUserId, role: targetRole = 'MEMBER' } = req.body;
+      const { user_id: bodyUserId, email: bodyEmail, role: targetRole = 'MEMBER' } = req.body;
+
+      // Alternativa a user_id: email de un usuario que ya inició sesión al menos una vez
+      // (tiene profile). No se crean cuentas ni invitaciones por email.
+      let targetUserId: unknown = bodyUserId;
+      if (!targetUserId && typeof bodyEmail === 'string' && bodyEmail.trim()) {
+        const byEmail = await prisma.profile.findFirst({
+          // Coincidencia exacta (Supabase guarda el email en minúsculas). Sin ILIKE: '_' y '%'
+          // en un email no deben actuar como comodines.
+          where: { email: bodyEmail.trim().toLowerCase() },
+          select: { id: true },
+        });
+        if (!byEmail) {
+          return res.status(404).json({
+            error: 'User not found',
+            detail: 'No user with that email has signed in to JiraKlone yet',
+          });
+        }
+        targetUserId = byEmail.id;
+      }
 
       if (!targetUserId || typeof targetUserId !== 'string') {
         return res.status(400).json({
           error: 'user_id is required',
-          detail: 'Provide the user ID of the member to add',
+          detail: 'Provide the user ID (or email) of the member to add',
         });
       }
 

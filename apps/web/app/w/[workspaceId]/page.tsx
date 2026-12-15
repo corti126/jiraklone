@@ -1,84 +1,230 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from '../../../components/AppShell';
+import { Avatar, Empty, ErrorAlert, Icon, Modal, PriorityTag, RoleChip, Skeleton } from '../../../components/tf';
 import { useAuthContext } from '../../../hooks/AuthContext';
-import { apiFetch, canManage, Project } from '../../../lib/api';
+import {
+  apiFetch, canManage, describeActivity, personName, PRIORITIES, PRIORITY_LABEL, timeAgo, WorkspaceSummary,
+} from '../../../lib/api';
 
-/** Proyectos de un workspace (GET .../projects) y alta (POST, OWNER/ADMIN). */
+const PRIO_COLOR = { urgent: 'var(--p-urgent)', high: 'var(--p-high)', medium: 'var(--p-medium)', low: 'var(--p-low)' } as const;
+
+/** Resumen del workspace: KPIs, mis issues, proyectos con progreso y actividad (GET .../summary). */
 export default function WorkspacePage() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const { token } = useAuthContext();
+  const router = useRouter();
   const [wsName, setWsName] = useState('');
   const [role, setRole] = useState<string>();
-  const [projects, setProjects] = useState<Project[] | null>(null);
-  const [form, setForm] = useState({ name: '', project_key: '' });
+  const [summary, setSummary] = useState<WorkspaceSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ name: '', project_key: '', description: '' });
+  const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [navKey, setNavKey] = useState(0);
 
+  // Al cambiar de workspace sin desmontar la página, se descarta la respuesta del anterior.
+  const current = useRef(workspaceId);
+  current.current = workspaceId;
   const load = useCallback(async () => {
+    setError(null);
     try {
-      const [ws, pr] = await Promise.all([
+      const [ws, sum] = await Promise.all([
         apiFetch<{ workspace: { name: string }; user_role: string }>(`/api/workspaces/${workspaceId}`),
-        apiFetch<{ projects: Project[] }>(`/api/workspaces/${workspaceId}/projects`),
+        apiFetch<WorkspaceSummary>(`/api/workspaces/${workspaceId}/summary`),
       ]);
+      if (current.current !== workspaceId) return;
       setWsName(ws.workspace.name);
       setRole(ws.user_role);
-      setProjects(pr.projects);
+      setSummary(sum);
     } catch (e) {
-      setError((e as Error).message);
+      if (current.current === workspaceId) setError((e as Error).message);
     }
   }, [workspaceId]);
 
   useEffect(() => { if (token) void load(); }, [token, load]);
 
-  async function create(e: FormEvent) {
+  async function createProject(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
-    setError(null);
+    setFormError(null);
     try {
-      await apiFetch(`/api/workspaces/${workspaceId}/projects`, {
+      const r = await apiFetch<{ project: { id: string } }>(`/api/workspaces/${workspaceId}/projects`, {
         method: 'POST',
-        body: { name: form.name.trim(), project_key: form.project_key.trim() },
+        body: { name: form.name.trim(), project_key: form.project_key.trim().toUpperCase(), description: form.description.trim() || undefined },
       });
-      setForm({ name: '', project_key: '' });
-      await load();
+      setNavKey((k) => k + 1);
+      router.push(`/w/${workspaceId}/p/${r.project.id}`);
     } catch (err) {
-      setError((err as Error).message);
-    } finally {
+      setFormError((err as Error).message);
       setBusy(false);
     }
   }
 
+  const t = summary?.totals;
+  const openByPrio = summary ? PRIORITIES.map((p) => [p, summary.by_priority[p] ?? 0] as const) : [];
+  const openTotal = openByPrio.reduce((a, [, n]) => a + n, 0);
+
   return (
-    <AppShell crumbs={[{ label: wsName || '…' }]}>
-      <h1>{wsName || 'Workspace'}</h1>
-      {role && <p className="tf-muted">Tu rol: {role}</p>}
-      {error && <p className="tf-error">{error}</p>}
-      {canManage(role) && (
-        <form className="tf-form" onSubmit={create}>
-          <input className="tf-input" placeholder="Nombre del proyecto" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required maxLength={100} />
-          <input className="tf-input" placeholder="Clave (ej. WEB)" value={form.project_key} onChange={(e) => setForm({ ...form, project_key: e.target.value.toUpperCase() })} required maxLength={10} style={{ width: 130 }} />
-          <button className="tf-btn" disabled={busy || !form.name.trim() || !form.project_key.trim()}>Crear proyecto</button>
-        </form>
-      )}
-      <h2>Proyectos</h2>
-      {projects === null ? (
-        <p className="tf-muted">Cargando…</p>
-      ) : projects.length === 0 ? (
-        <p className="tf-muted">No hay proyectos todavía.</p>
-      ) : (
-        <div className="tf-list">
-          {projects.map((p) => (
-            <Link key={p.id} href={`/w/${workspaceId}/p/${p.id}`} className="tf-card">
-              <div className="tf-card-title">{p.name}</div>
-              <div className="tf-muted">{p.project_key}{p.description ? ` · ${p.description}` : ''}</div>
-            </Link>
-          ))}
+    <AppShell workspaceId={workspaceId} navKey={navKey} crumbs={[{ href: '/dashboard', label: 'Workspaces' }, { label: wsName || '…' }]}>
+      <div className="tf-page-head">
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h1>{wsName || <Skeleton h={28} w={220} />}</h1>
+            {role && <RoleChip role={role} />}
+          </div>
+          <p>Resumen del trabajo del equipo.</p>
         </div>
+        {canManage(role) && (
+          <button className="tf-btn" onClick={() => { setForm({ name: '', project_key: '', description: '' }); setFormError(null); setCreating(true); }}>
+            <Icon name="plus" />Nuevo proyecto
+          </button>
+        )}
+      </div>
+
+      <ErrorAlert message={error} onRetry={load} />
+
+      <div className="tf-grid tf-grid-stats" style={{ marginBottom: 16 }}>
+        <Stat icon="folder" label="Proyectos" value={t?.projects} />
+        <Stat icon="clock" label="Issues abiertos" value={t?.open} sub={t ? `${t.issues} en total` : undefined} />
+        <Stat icon="check" label="Completados" value={t?.done} sub={t && t.issues ? `${Math.round((t.done / t.issues) * 100)}% del total` : undefined} />
+        <Stat icon="user" label="Asignados a mí" value={t?.assigned_to_me} sub={t ? `${t.members} miembro${t.members === 1 ? '' : 's'}` : undefined} />
+      </div>
+
+      <div className="tf-grid tf-grid-2">
+        <div className="tf-grid">
+          <section className="tf-card">
+            <div className="tf-card-head"><h2>Proyectos</h2><span className="tf-faint">{summary?.projects.length ?? ''}</span></div>
+            {!summary && <div className="tf-card-body"><Skeleton h={14} /><Skeleton h={14} w="70%" style={{ marginTop: 10 }} /></div>}
+            {summary?.projects.length === 0 && (
+              <Empty icon="board" title="Sin proyectos todavía">
+                <p className="tf-faint">{canManage(role) ? 'Creá un proyecto para empezar a cargar issues.' : 'Un OWNER o ADMIN puede crear el primero.'}</p>
+              </Empty>
+            )}
+            {summary?.projects.map((p) => {
+              const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+              return (
+                <Link key={p.id} href={`/w/${workspaceId}/p/${p.id}`} className="tf-list-row">
+                  <span className="tf-nav-key" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>{p.project_key}</span>
+                  <span className="grow"><b style={{ fontWeight: 550 }}>{p.name}</b>{p.description && <span className="tf-faint"> · {p.description}</span>}</span>
+                  <span style={{ width: 120 }} className="hide-sm"><span className="tf-progress" style={{ display: 'block' }}><span style={{ width: `${pct}%` }} /></span></span>
+                  <span className="tf-faint" style={{ width: 70, textAlign: 'right' }}>{p.done}/{p.total}</span>
+                </Link>
+              );
+            })}
+          </section>
+
+          <section className="tf-card">
+            <div className="tf-card-head"><h2>Mis issues abiertos</h2></div>
+            {!summary && <div className="tf-card-body"><Skeleton h={14} /></div>}
+            {summary?.my_issues.length === 0 && <Empty icon="check" title="Nada asignado a vos"><p className="tf-faint">Cuando te asignen un issue aparece acá.</p></Empty>}
+            {summary?.my_issues.map((i) => (
+              <Link key={i.id} href={`/w/${workspaceId}/p/${i.project_id}?issue=${i.id}`} className="tf-list-row">
+                <PriorityTag value={i.priority} showLabel={false} />
+                <span className="tf-key">{i.key}</span>
+                <span className="grow">{i.title}</span>
+                {i.status && <span className="tf-chip">{i.status}</span>}
+              </Link>
+            ))}
+          </section>
+        </div>
+
+        <div className="tf-grid">
+          <section className="tf-card">
+            <div className="tf-card-head"><h2>Abiertos por prioridad</h2><span className="tf-faint">{openTotal}</span></div>
+            <div className="tf-card-body">
+              {!summary ? <Skeleton h={10} /> : (
+                <>
+                  <div className="tf-stackbar" role="img" aria-label={openByPrio.map(([p, n]) => `${PRIORITY_LABEL[p]}: ${n}`).join(', ')}>
+                    {openByPrio.map(([p, n]) => n > 0 && <span key={p} style={{ width: `${(n / openTotal) * 100}%`, background: PRIO_COLOR[p] }} />)}
+                  </div>
+                  <div className="tf-legend">
+                    {openByPrio.map(([p, n]) => (
+                      <span key={p}><span className="tf-chip-dot" style={{ background: PRIO_COLOR[p] }} />{PRIORITY_LABEL[p]} <b>{n}</b></span>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </section>
+
+          <section className="tf-card">
+            <div className="tf-card-head"><h2>Actividad reciente</h2></div>
+            {!summary && <div className="tf-card-body"><Skeleton h={14} /><Skeleton h={14} style={{ marginTop: 10 }} /></div>}
+            {summary?.activity.length === 0 && <Empty icon="activity" title="Sin actividad"><p className="tf-faint">Los cambios del equipo aparecen acá.</p></Empty>}
+            <ul className="tf-feed">
+              {summary?.activity.map((a) => {
+                const d = describeActivity(a, undefined, (id) => summary.projects.find((p) => p.id === id)?.project_key);
+                const projectId = a.changed_fields?.project_id as string | undefined;
+                const href = a.issue_id && projectId ? `/w/${workspaceId}/p/${projectId}?issue=${a.issue_id}` : projectId ? `/w/${workspaceId}/p/${projectId}` : undefined;
+                return (
+                  <li key={a.id}>
+                    <Avatar person={a.actor} />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="what"><b>{personName(a.actor)}</b> {d.verb}{' '}
+                        {href ? <Link href={href}>{d.target}</Link> : <span>{d.target}</span>}
+                      </div>
+                      <span className="tf-faint">{timeAgo(a.createdAt)}</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        </div>
+      </div>
+
+      {creating && (
+        <Modal
+          title="Nuevo proyecto"
+          onClose={() => setCreating(false)}
+          footer={<>
+            <button className="tf-btn tf-btn-ghost" onClick={() => setCreating(false)}>Cancelar</button>
+            <button className="tf-btn" form="project-form" disabled={busy || !form.name.trim() || !form.project_key.trim()}>{busy ? 'Creando…' : 'Crear proyecto'}</button>
+          </>}
+        >
+          <form id="project-form" onSubmit={createProject} style={{ display: 'grid', gap: 14 }}>
+            {formError && <div className="tf-alert tf-alert-error" style={{ margin: 0 }}>{formError}</div>}
+            <div className="tf-field">
+              <label className="tf-label" htmlFor="p-name">Nombre</label>
+              <input id="p-name" className="tf-input" autoFocus maxLength={100} placeholder="Ej.: Web App" value={form.name}
+                onChange={(e) => {
+                  const name = e.target.value;
+                  const suggested = suggestKey(name);
+                  setForm((f) => ({ ...f, name, project_key: f.project_key && f.project_key !== suggestKey(f.name) ? f.project_key : suggested }));
+                }} />
+            </div>
+            <div className="tf-field">
+              <label className="tf-label" htmlFor="p-key">Clave</label>
+              <input id="p-key" className="tf-input tf-mono" maxLength={10} placeholder="WEB" value={form.project_key}
+                onChange={(e) => setForm({ ...form, project_key: e.target.value.toUpperCase() })} />
+              <span className="tf-faint">Prefijo de los issues: {form.project_key || 'KEY'}-1, {form.project_key || 'KEY'}-2…</span>
+            </div>
+            <div className="tf-field">
+              <label className="tf-label" htmlFor="p-desc">Descripción (opcional)</label>
+              <input id="p-desc" className="tf-input" maxLength={200} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+            </div>
+          </form>
+        </Modal>
       )}
     </AppShell>
+  );
+}
+
+function suggestKey(name: string) {
+  return name.replace(/[^a-zA-Z0-9 ]/g, '').split(' ').filter(Boolean).map((w) => w[0]).join('').toUpperCase().slice(0, 5);
+}
+
+function Stat({ icon, label, value, sub }: { icon: 'folder' | 'clock' | 'check' | 'user'; label: string; value?: number; sub?: string }) {
+  return (
+    <div className="tf-card tf-stat">
+      <div className="tf-stat-label"><Icon name={icon} size={14} />{label}</div>
+      <div className="tf-stat-value">{value ?? <Skeleton h={30} w={50} />}</div>
+      {sub && <div className="tf-stat-sub">{sub}</div>}
+    </div>
   );
 }

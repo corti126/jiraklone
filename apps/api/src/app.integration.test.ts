@@ -62,7 +62,11 @@ const fakeDb = vi.hoisted(() => {
   // Relaciones many-to-one usadas en filtros/include: campo -> [modelo, fk]
   const relations: Record<string, Record<string, [string, string]>> = {
     projectStatus: { project: ['project', 'project_id'] },
-    issue: { project: ['project', 'project_id'] },
+    issue: { project: ['project', 'project_id'], status: ['projectStatus', 'status_id'] },
+    issueComment: { author: ['profile', 'author_id'], issue: ['issue', 'issue_id'] },
+    activityLog: { actor: ['profile', 'actor_id'] },
+    issueLabelIssue: { issue: ['issue', 'issue_id'] },
+    notification: { issue: ['issue', 'issue_id'] },
     workspaceMember: { workspace: ['workspace', 'workspace_id'], profile: ['profile', 'user_id'] },
     project: { workspace: ['workspace', 'workspace_id'] },
   };
@@ -82,6 +86,7 @@ const fakeDb = vi.hoisted(() => {
     project: [['id'], ['workspace_id', 'slug'], ['workspace_id', 'project_key']],
     projectStatus: [['id']],
     issue: [['id'], ['project_id', 'issue_number']],
+    issueLabelIssue: [['issue_id', 'label_id']],
   };
   // Registro de todas las consultas que hacen los handlers. Al final de la suite
   // se validan contra el Prisma Client REAL (ver "Validación de consultas Prisma").
@@ -105,6 +110,14 @@ const fakeDb = vi.hoisted(() => {
       }
       if (isPlainObject(expected) && Object.keys(expected).length === 1 && Array.isArray(expected.in)) {
         return expected.in.includes(row[key]);
+      }
+      if (isPlainObject(expected) && (typeof expected.equals === 'string' || typeof expected.contains === 'string')) {
+        const value = String(row[key] ?? '');
+        const ci = expected.mode === 'insensitive';
+        const norm = (v: string) => (ci ? v.toLowerCase() : v);
+        return typeof expected.equals === 'string'
+          ? norm(value) === norm(expected.equals)
+          : norm(value).includes(norm(expected.contains as string));
       }
       if (isPlainObject(expected)) {
         throw new Error(`fakeDb: filtro no soportado ${model}.${key}=${JSON.stringify(expected)}`);
@@ -231,6 +244,31 @@ const fakeDb = vi.hoisted(() => {
         Object.assign(row, changes, { updatedAt: new Date() });
         return shape(model, row, args);
       },
+      groupBy: async (args: { by: string[]; where?: Where; _count?: { _all: true } }) => {
+        const groups = new Map<string, Row>();
+        for (const r of rows().filter((row) => matches(model, row, args.where))) {
+          const key = JSON.stringify(args.by.map((k) => r[k] ?? null));
+          const g = groups.get(key) ?? { ...Object.fromEntries(args.by.map((k) => [k, r[k] ?? null])), _count: { _all: 0 } };
+          (g._count as { _all: number })._all += 1;
+          groups.set(key, g);
+        }
+        return [...groups.values()];
+      },
+      createMany: async (args: { data: Row[] }) => {
+        for (const d of args.data) await ops.create({ data: d });
+        return { count: args.data.length };
+      },
+      updateMany: async (args: { where: Where; data: Row }) => {
+        const found = rows().filter((r) => matches(model, r, args.where));
+        for (const r of found) Object.assign(r, stripUndefined(args.data));
+        return { count: found.length };
+      },
+      deleteMany: async (args: { where: Where }) => {
+        const keep = rows().filter((r) => !matches(model, r, args.where));
+        const count = rows().length - keep.length;
+        tables[model] = keep;
+        return { count };
+      },
       delete: async (args: { where: Where }) => {
         const idx = rows().findIndex((r) => matches(model, r, args.where));
         if (idx === -1) throw Object.assign(new Error('Record not found'), { code: 'P2025' });
@@ -270,8 +308,14 @@ const fakeDb = vi.hoisted(() => {
     project: makeModel('project'),
     projectStatus: makeModel('projectStatus'),
     issue: makeModel('issue'),
+    issueComment: makeModel('issueComment'),
+    issueLabel: makeModel('issueLabel'),
+    issueLabelIssue: makeModel('issueLabelIssue'),
+    activityLog: makeModel('activityLog'),
+    notification: makeModel('notification'),
     $queryRawUnsafe: queryRawUnsafe,
-    $transaction: async <T>(fn: (tx: unknown) => Promise<T>) => fn(client),
+    $transaction: async (arg: unknown) =>
+      Array.isArray(arg) ? Promise.all(arg) : (arg as (tx: unknown) => Promise<unknown>)(client),
   };
 
   return {
@@ -1089,6 +1133,182 @@ describe('Issues - workspace_id (FK compuesta con project)', () => {
     });
     expect(res.status).toBe(201);
     expect(issueRow((res.body.issue as { id: string }).id)?.workspace_id).toBe(ID.wsA);
+  });
+});
+
+// ==========================================
+// 8b. Comentarios, labels, actividad, notificaciones y resumen
+// ==========================================
+
+const issueBase = (proj: string, issue: string, ws = ID.wsA) =>
+  `/api/workspaces/${ws}/projects/${proj}/issues/${issue}`;
+
+describe('Comentarios de issues', () => {
+  it('MEMBER comenta; queda registrado, se notifica al asignado y genera actividad', async () => {
+    issueRow(ID.issueA1)!.assignee_id = USERS.adminA;
+    const res = await api('POST', `${issueBase(ID.projA, ID.issueA1)}/comments`, { user: USERS.memberA, body: { content: '  Hola  ' } });
+    expect(res.status).toBe(201);
+    expect((res.body.comment as { content: string }).content).toBe('Hola');
+    expect(fakeDb.tables.notification.map((n) => n.user_id)).toEqual([USERS.adminA]);
+    expect(fakeDb.tables.activityLog[0]).toMatchObject({ action: 'commented', scope: ID.wsA, issue_id: ID.issueA1 });
+    const list = await api('GET', `${issueBase(ID.projA, ID.issueA1)}/comments`, { user: USERS.guestA });
+    expect(list.status).toBe(200);
+    expect((list.body.comments as unknown[]).length).toBe(1);
+  });
+
+  it('GUEST no puede comentar; contenido vacío da 400', async () => {
+    expect((await api('POST', `${issueBase(ID.projA, ID.issueA1)}/comments`, { user: USERS.guestA, body: { content: 'x' } })).status).toBe(403);
+    expect((await api('POST', `${issueBase(ID.projA, ID.issueA1)}/comments`, { user: USERS.memberA, body: { content: '   ' } })).status).toBe(400);
+  });
+
+  it('IDOR: un issue de otro workspace (o de otro proyecto) da 404', async () => {
+    expect((await api('GET', `${issueBase(ID.projB, ID.issueB1, ID.wsB)}/comments`, { user: USERS.ownerA })).status).toBe(403);
+    expect((await api('GET', `${issueBase(ID.projB, ID.issueB1, ID.wsA)}/comments`, { user: USERS.ownerA })).status).toBe(404);
+    expect((await api('POST', `${issueBase(ID.projA, ID.issueA2x)}/comments`, { user: USERS.ownerA, body: { content: 'x' } })).status).toBe(404);
+    expect(fakeDb.tables.issueComment ?? []).toEqual([]);
+  });
+
+  it('solo el autor u OWNER/ADMIN borran un comentario', async () => {
+    const created = await api('POST', `${issueBase(ID.projA, ID.issueA1)}/comments`, { user: USERS.adminA, body: { content: 'de admin' } });
+    const id = (created.body.comment as { id: string }).id;
+    expect((await api('DELETE', `${issueBase(ID.projA, ID.issueA1)}/comments/${id}`, { user: USERS.memberA })).status).toBe(403);
+    expect((await api('DELETE', `${issueBase(ID.projA, ID.issueA1)}/comments/${id}`, { user: USERS.ownerA })).status).toBe(200);
+    expect(fakeDb.tables.issueComment).toEqual([]);
+  });
+});
+
+describe('Labels', () => {
+  it('ADMIN crea labels; MEMBER no; nombre duplicado (sin distinguir mayúsculas) da 409', async () => {
+    const res = await api('POST', `/api/workspaces/${ID.wsA}/labels`, { user: USERS.adminA, body: { name: 'Bug', color: '#ef4444' } });
+    expect(res.status).toBe(201);
+    expect((await api('POST', `/api/workspaces/${ID.wsA}/labels`, { user: USERS.adminA, body: { name: 'bug' } })).status).toBe(409);
+    expect((await api('POST', `/api/workspaces/${ID.wsA}/labels`, { user: USERS.memberA, body: { name: 'Otra' } })).status).toBe(403);
+    expect((await api('POST', `/api/workspaces/${ID.wsA}/labels`, { user: USERS.adminA, body: { name: 'X', color: 'red' } })).status).toBe(400);
+    const list = await api('GET', `/api/workspaces/${ID.wsA}/labels`, { user: USERS.guestA });
+    expect((list.body.labels as { name: string }[]).map((l) => l.name)).toEqual(['Bug']);
+  });
+
+  it('asignar labels a un issue: solo del mismo workspace', async () => {
+    const a = await api('POST', `/api/workspaces/${ID.wsA}/labels`, { user: USERS.adminA, body: { name: 'Front' } });
+    const b = await api('POST', `/api/workspaces/${ID.wsB}/labels`, { user: USERS.adminB, body: { name: 'Ajena' } });
+    const labelA = (a.body.label as { id: string }).id;
+    const labelB = (b.body.label as { id: string }).id;
+    const bad = await api('PUT', `${issueBase(ID.projA, ID.issueA1)}/labels`, { user: USERS.memberA, body: { label_ids: [labelA, labelB] } });
+    expect(bad.status).toBe(400);
+    expect(fakeDb.tables.issueLabelIssue ?? []).toEqual([]);
+    const ok = await api('PUT', `${issueBase(ID.projA, ID.issueA1)}/labels`, { user: USERS.memberA, body: { label_ids: [labelA] } });
+    expect(ok.status).toBe(200);
+    expect(fakeDb.tables.issueLabelIssue).toMatchObject([{ issue_id: ID.issueA1, label_id: labelA, workspace_id: ID.wsA }]);
+    const pairs = await api('GET', `/api/workspaces/${ID.wsA}/issue-labels?project_id=${ID.projA}`, { user: USERS.guestA });
+    expect(pairs.body.items).toMatchObject([{ issue_id: ID.issueA1, label_id: labelA }]);
+    // Vaciar el conjunto
+    await api('PUT', `${issueBase(ID.projA, ID.issueA1)}/labels`, { user: USERS.memberA, body: { label_ids: [] } });
+    expect(fakeDb.tables.issueLabelIssue).toEqual([]);
+  });
+
+  it('borrar una label de otro workspace da 404', async () => {
+    const b = await api('POST', `/api/workspaces/${ID.wsB}/labels`, { user: USERS.adminB, body: { name: 'Ajena' } });
+    const labelB = (b.body.label as { id: string }).id;
+    expect((await api('DELETE', `/api/workspaces/${ID.wsA}/labels/${labelB}`, { user: USERS.ownerA })).status).toBe(404);
+    expect(fakeDb.tables.issueLabel.length).toBe(1);
+  });
+});
+
+describe('Actividad y resumen del workspace', () => {
+  it('crear y editar un issue genera actividad con solo los campos cambiados', async () => {
+    const created = await api('POST', `/api/workspaces/${ID.wsA}/projects/${ID.projA}/issues`, { user: USERS.memberA, body: { title: 'Nuevo' } });
+    const id = (created.body.issue as { id: string }).id;
+    await api('PATCH', `${issueBase(ID.projA, id)}`, { user: USERS.memberA, body: { title: 'Nuevo', priority: 'high' } });
+    const res = await api('GET', `/api/workspaces/${ID.wsA}/activity`, { user: USERS.guestA });
+    expect(res.status).toBe(200);
+    const acts = res.body.activity as { action: string; changed_fields: Record<string, unknown> }[];
+    expect(acts.map((a) => a.action).sort()).toEqual(['created', 'updated']);
+    const upd = acts.find((a) => a.action === 'updated')!;
+    expect(upd.changed_fields.priority).toBe('high');
+    expect('title' in upd.changed_fields && upd.changed_fields.title).toBe('Nuevo'); // título se guarda como contexto
+    expect('description' in upd.changed_fields).toBe(false);
+    // old_values contiene solo lo que realmente cambió (el título se envió igual)
+    expect(Object.keys((upd as unknown as { old_values: Record<string, unknown> }).old_values)).toEqual(['priority']);
+    // Otro workspace no ve esa actividad
+    const other = await api('GET', `/api/workspaces/${ID.wsB}/activity`, { user: USERS.adminB });
+    expect(other.body.activity).toEqual([]);
+  });
+
+  it('summary: totales del workspace propio y issues asignados al usuario', async () => {
+    issueRow(ID.issueA1)!.assignee_id = USERS.memberA;
+    issueRow(ID.issueA1)!.priority = 'urgent';
+    const res = await api('GET', `/api/workspaces/${ID.wsA}/summary`, { user: USERS.memberA });
+    expect(res.status).toBe(200);
+    expect(res.body.totals).toMatchObject({ projects: 2, issues: 3, open: 3, assigned_to_me: 1, members: 4 });
+    expect((res.body.my_issues as { key: string }[]).map((i) => i.key)).toEqual(['A-1']);
+    expect((res.body.by_priority as Record<string, number>).urgent).toBe(1);
+    expect((await api('GET', `/api/workspaces/${ID.wsB}/summary`, { user: USERS.memberA })).status).toBe(403);
+  });
+
+  it('búsqueda de issues por título (sin distinguir mayúsculas)', async () => {
+    const res = await api('GET', `/api/workspaces/${ID.wsA}/projects/${ID.projA}/issues?search=a2`, { user: USERS.guestA });
+    expect(res.status).toBe(200);
+    expect((res.body.issues as { id: string }[]).map((i) => i.id)).toEqual([ID.issueA2]);
+  });
+});
+
+describe('Notificaciones', () => {
+  it('cada usuario ve y marca solo las suyas', async () => {
+    fakeDb.tables.notification = [
+      { id: '70000000-0000-4000-8000-000000000001', user_id: USERS.memberA, type: 'comment', content: 'x', is_read: false, createdAt: new Date() },
+      { id: '70000000-0000-4000-8000-000000000002', user_id: USERS.adminB, type: 'comment', content: 'y', is_read: false, createdAt: new Date() },
+    ];
+    const mine = await api('GET', '/api/notifications', { user: USERS.memberA });
+    expect(mine.body.unread).toBe(1);
+    expect((mine.body.notifications as unknown[]).length).toBe(1);
+    expect((await api('PATCH', '/api/notifications/70000000-0000-4000-8000-000000000002/read', { user: USERS.memberA })).status).toBe(404);
+    expect(fakeDb.tables.notification[1].is_read).toBe(false);
+    expect((await api('POST', '/api/notifications/read-all', { user: USERS.memberA })).body.updated).toBe(1);
+    expect(fakeDb.tables.notification[1].is_read).toBe(false);
+    expect((await api('GET', '/api/notifications')).status).toBe(401);
+  });
+});
+
+describe('Members - alta por email', () => {
+  it('agrega por email de un usuario con profile; email desconocido da 404', async () => {
+    const res = await api('POST', `/api/workspaces/${ID.wsA}/members`, { user: USERS.adminA, body: { email: `${USERS.newcomer.toUpperCase()}@EXAMPLE.COM`, role: 'MEMBER' } });
+    expect(res.status).toBe(201);
+    expect(fakeDb.tables.workspaceMember.some((m) => m.user_id === USERS.newcomer && m.workspace_id === ID.wsA)).toBe(true);
+    expect((await api('POST', `/api/workspaces/${ID.wsA}/members`, { user: USERS.adminA, body: { email: 'nadie@example.com' } })).status).toBe(404);
+  });
+});
+
+describe('Hallazgos de la revisión independiente', () => {
+  it('no se notifica a un ex miembro (membresía inactiva) ni a quien no pertenece al workspace', async () => {
+    issueRow(ID.issueA1)!.assignee_id = USERS.formerA;
+    issueRow(ID.issueA1)!.created_by_id = USERS.outsider;
+    const res = await api('POST', `${issueBase(ID.projA, ID.issueA1)}/comments`, { user: USERS.memberA, body: { content: 'hola' } });
+    expect(res.status).toBe(201);
+    expect(fakeDb.tables.notification ?? []).toEqual([]);
+  });
+
+  it('summary cuenta issues en estado Done y no los incluye en abiertos ni en mis issues', async () => {
+    fakeDb.tables.projectStatus.push({ id: '40000000-0000-4000-8000-0000000000a9', project_id: ID.projA, name: 'Done', color: '#0f0', position: 2 });
+    Object.assign(issueRow(ID.issueA1)!, { status_id: '40000000-0000-4000-8000-0000000000a9', assignee_id: USERS.memberA });
+    Object.assign(issueRow(ID.issueA2)!, { status_id: ID.statusA, assignee_id: USERS.memberA, priority: 'high' });
+    issueRow(ID.issueB1)!.status_id = ID.statusB;
+    const res = await api('GET', `/api/workspaces/${ID.wsA}/summary`, { user: USERS.memberA });
+    expect(res.status).toBe(200);
+    expect(res.body.totals).toMatchObject({ issues: 3, open: 2, done: 1, assigned_to_me: 1 });
+    expect((res.body.my_issues as { key: string; status: string }[])).toEqual([expect.objectContaining({ key: 'A-2', status: 'To Do' })]);
+    expect((res.body.projects as { id: string; total: number; done: number }[]).find((p) => p.id === ID.projA)).toMatchObject({ total: 2, done: 1 });
+    expect((res.body.by_priority as Record<string, number>).high).toBe(1);
+  });
+
+  it('GUEST no puede cambiar labels; más de 50 labels da 400', async () => {
+    expect((await api('PUT', `${issueBase(ID.projA, ID.issueA1)}/labels`, { user: USERS.guestA, body: { label_ids: [] } })).status).toBe(403);
+    const many = Array.from({ length: 51 }, (_, n) => `80000000-0000-4000-8000-${String(n).padStart(12, '0')}`);
+    expect((await api('PUT', `${issueBase(ID.projA, ID.issueA1)}/labels`, { user: USERS.memberA, body: { label_ids: many } })).status).toBe(400);
+  });
+
+  it('alta por email: \'_\' no actúa como comodín', async () => {
+    const res = await api('POST', `/api/workspaces/${ID.wsA}/members`, { user: USERS.adminA, body: { email: `${USERS.newcomer.slice(0, -1)}_@example.com` } });
+    expect(res.status).toBe(404);
   });
 });
 

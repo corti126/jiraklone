@@ -20,11 +20,12 @@
     "docker:stop": "docker-compose -f docker/compose.yml down"
   },
   "devDependencies": {
-    "prisma": "^7.10.1",
+    "@playwright/test": "^1.66.0",
     "@prisma/client": "^7.10.1",
     "@types/node": "^22.15.30",
     "@types/react": "^19.1.8",
     "concurrently": "^9.1.2",
+    "prisma": "^7.10.1",
     "typescript": "^5.8.3"
   },
   "engines": {

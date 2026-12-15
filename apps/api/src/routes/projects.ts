@@ -17,6 +17,7 @@ import { workspaceMemberMiddleware, WorkspaceRole } from '../middleware/workspac
 import prisma from '@taskflow/db';
 import { randomUUID } from 'crypto';
 import { isUuid } from '../lib/ids';
+import { recordActivity } from '../lib/activity';
 
 interface AuthenticatedRequest extends Request {
   userId?: string;
@@ -129,6 +130,11 @@ router.post(
             createdAt: true,
             updatedAt: true,
           },
+        });
+
+        await recordActivity({
+          workspaceId, actorId: requesterUserId, entityType: 'project', entityId: project.id,
+          action: 'project_created', changed: { name: project.name, project_key: project.project_key, project_id: project.id },
         });
 
         return res.status(201).json({

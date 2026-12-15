@@ -19,6 +19,7 @@ import { workspaceMemberMiddleware, WorkspaceRole } from '../middleware/workspac
 import prisma from '@taskflow/db';
 import { randomUUID } from 'crypto';
 import { isUuid } from '../lib/ids';
+import { notifyUsers, recordActivity } from '../lib/activity';
 
 interface AuthenticatedRequest extends Request {
   userId?: string;
@@ -274,9 +275,12 @@ router.post(
           return issue;
         });
 
-        return res.status(201).json({
-          issue,
-          user_role: requesterRole,
+        await recordActivity({
+          workspaceId, actorId: requesterUserId, entityType: 'issue', entityId: issue.id, issueId: issue.id,
+          action: 'created', changed: { issue_number: issue.issue_number, title: issue.title, project_id: projectId },
+        });
+        await notifyUsers(workspaceId, [issue.assignee_id], requesterUserId, {
+          type: 'assigned', content: `Te asignaron #${issue.issue_number}: ${issue.title}`, issueId: issue.id, entityType: 'issue', entityId: issue.id,
         });
 
         return res.status(201).json({
@@ -360,6 +364,9 @@ router.get(
       }
       if (is_active !== undefined) where.is_active = is_active === 'true';
       if (priority !== undefined) where.priority = priority;
+      if (typeof req.query.search === 'string' && req.query.search.trim()) {
+        where.title = { contains: req.query.search.trim().slice(0, 100), mode: 'insensitive' };
+      }
 
       const pageNum = Math.max(1, parseInt(page as string, 10));
       const limitNum = Math.max(1, Math.min(100, parseInt(limit as string, 10)));
@@ -592,6 +599,9 @@ router.patch(
           issue_number: true,
           status_id: true,
           assignee_id: true,
+          title: true,
+          description: true,
+          priority: true,
         },
       }) : null;
 
@@ -723,6 +733,28 @@ router.patch(
           },
         });
 
+        // Actividad: solo los campos que realmente cambiaron.
+        const tracked = ['title', 'description', 'status_id', 'assignee_id', 'priority'] as const;
+        const changed: Record<string, unknown> = {};
+        const old: Record<string, unknown> = {};
+        for (const field of tracked) {
+          if (updated[field] !== issue[field]) {
+            changed[field] = updated[field];
+            old[field] = issue[field];
+          }
+        }
+        if (Object.keys(changed).length > 0) {
+          await recordActivity({
+            workspaceId, actorId: requesterUserId, entityType: 'issue', entityId: issueId, issueId,
+            action: 'updated', changed: { ...changed, issue_number: updated.issue_number, title: updated.title, project_id: projectId }, old,
+          });
+        }
+        if ('assignee_id' in changed && updated.assignee_id) {
+          await notifyUsers(workspaceId, [updated.assignee_id], requesterUserId, {
+            type: 'assigned', content: `Te asignaron #${updated.issue_number}: ${updated.title}`, issueId, entityType: 'issue', entityId: issueId,
+          });
+        }
+
         return res.json({
           issue: updated,
         });
@@ -804,6 +836,13 @@ router.delete(
           resolved_at: new Date(),
         },
       });
+
+      if (req.workspaceMember?.user_id) {
+        await recordActivity({
+          workspaceId, actorId: req.workspaceMember.user_id, entityType: 'issue', entityId: issueId, issueId,
+          action: 'archived', changed: { issue_number: issue.issue_number, title: issue.title, project_id: projectId },
+        });
+      }
 
       return res.json({
         message: 'Issue archived successfully',

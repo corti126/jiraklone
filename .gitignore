@@ -47,3 +47,9 @@ temp/
 
 # Configuración local de Claude Code (vista previa)
 .claude/
+
+# Playwright (E2E)
+e2e/.env
+e2e/report/
+e2e/results/
+e2e/capturas/

@@ -1,0 +1,151 @@
+'use client';
+
+/**
+ * Componentes visuales base de JiraKlone (clases tf-* de app/globals.css).
+ * Los componentes de components/ui/* dependían de Tailwind, que no está instalado.
+ */
+import { CSSProperties, ReactNode, useEffect } from 'react';
+import { Label, PersonRef, personName, Priority, PRIORITY_LABEL } from '../lib/api';
+
+export type IconName =
+  | 'home' | 'grid' | 'board' | 'users' | 'bell' | 'logout' | 'plus' | 'search' | 'x' | 'menu'
+  | 'check' | 'clock' | 'folder' | 'activity' | 'tag' | 'trash' | 'user' | 'alert' | 'settings';
+
+const PATHS: Record<IconName, string> = {
+  home: 'M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z',
+  grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  board: 'M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z',
+  users: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM22 19v-1a4 4 0 0 0-3-3.87M16 4.13a3 3 0 0 1 0 5.75',
+  bell: 'M18 16v-5a6 6 0 1 0-12 0v5l-2 2h16zM10 21a2 2 0 0 0 4 0',
+  logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+  plus: 'M12 5v14M5 12h14',
+  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
+  x: 'M18 6 6 18M6 6l12 12',
+  menu: 'M4 6h16M4 12h16M4 18h16',
+  check: 'M20 6 9 17l-5-5',
+  clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
+  folder: 'M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  activity: 'M22 12h-4l-3 9L9 3l-3 9H2',
+  tag: 'M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01',
+  trash: 'M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6',
+  user: 'M20 21v-1a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v1M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  alert: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+  settings: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
+};
+
+export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}
+
+const AVATAR_COLORS = ['#5b5bd6', '#0e9384', '#d444f1', '#e04f16', '#2e90fa', '#7a5af8', '#15b79e', '#ee46bc'];
+function hashColor(seed: string) {
+  let h = 0;
+  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+}
+export function initials(p?: PersonRef | null) {
+  const name = personName(p);
+  const parts = name.replace(/[._-]+/g, ' ').split(' ').filter(Boolean);
+  return ((parts[0]?.[0] ?? '?') + (parts[1]?.[0] ?? '')).toUpperCase();
+}
+
+export function Avatar({ person, size }: { person?: PersonRef | null; size?: 'lg' }) {
+  const cls = `tf-avatar${size === 'lg' ? ' tf-avatar-lg' : ''}`;
+  if (!person) return <span className={`${cls} tf-avatar-empty`} title="Sin asignar" />;
+  return (
+    <span className={cls} style={{ background: hashColor(person.id) }} title={personName(person)}>
+      {initials(person)}
+    </span>
+  );
+}
+
+export function PriorityTag({ value, showLabel = true }: { value: Priority; showLabel?: boolean }) {
+  return (
+    <span className={`tf-prio tf-prio-${value}`} title={`Prioridad ${PRIORITY_LABEL[value].toLowerCase()}`}>
+      {value === 'urgent' ? <Icon name="alert" size={13} /> : <span className="tf-prio-bars"><i /><i /><i /></span>}
+      {showLabel && PRIORITY_LABEL[value]}
+    </span>
+  );
+}
+
+export function LabelChip({ label }: { label: Label }) {
+  const color = label.color ?? '#6366f1';
+  return (
+    <span className="tf-chip" style={{ background: `${color}1f`, color }}>
+      <span className="tf-chip-dot" style={{ background: color }} />
+      {label.name}
+    </span>
+  );
+}
+
+export function RoleChip({ role }: { role: string }) {
+  return <span className={`tf-chip tf-role tf-role-${role}`}>{role}</span>;
+}
+
+export function Empty({ icon = 'folder', title, children }: { icon?: IconName; title: string; children?: ReactNode }) {
+  return (
+    <div className="tf-empty">
+      <div className="tf-empty-icon"><Icon name={icon} size={20} /></div>
+      <h3>{title}</h3>
+      {children && <div style={{ marginTop: 6 }}>{children}</div>}
+    </div>
+  );
+}
+
+export function Skeleton({ h = 16, w = '100%', style }: { h?: number; w?: number | string; style?: CSSProperties }) {
+  return <div className="tf-skel" style={{ height: h, width: w, ...style }} />;
+}
+
+export function ErrorAlert({ message, onRetry }: { message: string | null; onRetry?: () => void }) {
+  if (!message) return null;
+  return (
+    <div className="tf-alert tf-alert-error" role="alert">
+      {message}{' '}
+      {onRetry && <button className="tf-link-btn" onClick={onRetry}>Reintentar</button>}
+    </div>
+  );
+}
+
+export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="tf-modal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="tf-modal" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="tf-modal-head"><h2>{title}</h2></div>
+        <div className="tf-modal-body">{children}</div>
+        {footer && <div className="tf-modal-foot">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** Marco de las pantallas de login y registro (panel de marca + formulario). */
+export function AuthFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className="tf-auth">
+      <div className="tf-auth-art">
+        <div className="tf-logo" style={{ padding: 0 }}><span className="tf-logo-mark">J</span>JiraKlone</div>
+        <div>
+          <h2>Planificá, seguí y entregá el trabajo de tu equipo.</h2>
+          <p>Workspaces, proyectos y tableros Kanban con roles, comentarios, labels y actividad en tiempo real.</p>
+          <ul>
+            <li>Tableros Kanban con drag &amp; drop</li>
+            <li>Roles OWNER, ADMIN, MEMBER y GUEST por workspace</li>
+            <li>Comentarios, labels, historial y notificaciones</li>
+          </ul>
+        </div>
+        <span style={{ color: 'var(--sidebar-muted)', fontSize: 12 }}>Next.js · Express · Prisma · Supabase</span>
+      </div>
+      <div className="tf-auth-form"><div className="tf-auth-box"><div className="tf-logo tf-auth-mobile-logo" style={{ padding: 0, color: 'var(--text)' }}><span className="tf-logo-mark">J</span>JiraKlone</div>{children}</div></div>
+    </div>
+  );
+}

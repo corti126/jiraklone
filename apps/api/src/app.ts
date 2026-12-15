@@ -13,6 +13,9 @@ import membersRoutes from './routes/members';
 import projectsRoutes from './routes/projects';
 import issuesRoutes from './routes/issues';
 import statusesRoutes from './routes/statuses';
+import issueExtrasRoutes from './routes/issueExtras';
+import workspaceExtrasRoutes from './routes/workspaceExtras';
+import notificationsRoutes from './routes/notifications';
 
 /**
  * Lee la allowlist de orígenes CORS desde CORS_ALLOWED_ORIGINS
@@ -65,6 +68,9 @@ export function createApp(allowedOrigins: string[] = parseAllowedOrigins()) {
   app.use('/api/workspaces/:workspaceId/projects', projectsRoutes);
   app.use('/api/workspaces/:workspaceId/projects/:projectId/statuses', statusesRoutes);
   app.use('/api/workspaces/:workspaceId/projects/:projectId/issues', issuesRoutes);
+  app.use('/api/workspaces/:workspaceId/projects/:projectId/issues/:issueId', issueExtrasRoutes);
+  app.use('/api/workspaces/:workspaceId', workspaceExtrasRoutes);
+  app.use('/api/notifications', notificationsRoutes);
 
   // 404
   app.use((_req, res) => {

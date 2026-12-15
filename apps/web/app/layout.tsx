@@ -2,19 +2,21 @@
 
 import React from 'react'
 import { AuthProvider } from '../hooks/AuthContext'
-import { WorkspaceProvider } from '../hooks/WorkspaceContext'
 import { ErrorBoundary } from '../components/ui/ErrorBoundary'
 import './globals.css'
 
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="es">
+      <head>
+        <title>JiraKlone</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+      </head>
       <body>
         <ErrorBoundary>
           <AuthProvider>
-            <WorkspaceProvider>
-              {children}
-            </WorkspaceProvider>
+            {children}
           </AuthProvider>
         </ErrorBoundary>
       </body>
