@@ -1,3 +1,4 @@
+import { sendError } from '../lib/http';
 /**
  * TaskFlow - Rutas de Workspaces (Express)
  * Gestión de workspaces y membresía inicial (OWNER).
@@ -7,7 +8,7 @@ import { Router, Request, Response } from 'express';
 import { authMiddleware } from '../middleware/auth';
 import { workspaceMemberMiddleware, WorkspaceRole } from '../middleware/workspace';
 import prisma from '@taskflow/db';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 
 interface AuthenticatedRequest extends Request {
   userId?: string;
@@ -57,8 +58,22 @@ router.post(
           detail: 'Provide a valid workspace name',
         });
       }
+      if (name.trim().length > 100) return res.status(400).json({ error: 'Invalid name', detail: 'Max 100 characters' });
+      if (slug !== undefined && slug !== null && slug !== '' && !(typeof slug === 'string' && /^[a-z0-9-]{1,50}$/.test(slug))) {
+        return res.status(400).json({ error: 'Invalid slug', detail: 'Use up to 50 lowercase letters, digits or hyphens' });
+      }
+      if (theme_color !== undefined && theme_color !== null && theme_color !== '' && !(typeof theme_color === 'string' && /^#[0-9a-fA-F]{6}$/.test(theme_color))) {
+        return res.status(400).json({ error: 'Invalid theme_color', detail: 'Use #RRGGBB' });
+      }
+      if (icon_url !== undefined && icon_url !== null && !(typeof icon_url === 'string' && icon_url.length <= 500)) {
+        return res.status(400).json({ error: 'Invalid icon_url', detail: 'Max 500 characters' });
+      }
 
-      const workspaceSlug = slug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      // El slug es único en toda la plataforma: el generado lleva un sufijo aleatorio para que
+      // dos equipos puedan usar el mismo nombre sin chocar ni revelar que el otro existe.
+      const base = name.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'workspace';
+      const workspaceSlug = slug || `${base}-${randomBytes(4).toString('hex')}`;
       const workspaceId = randomUUID();
 
       try {
@@ -111,10 +126,7 @@ router.post(
         throw error;
       }
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -178,10 +190,7 @@ router.get(
         count: workspaces.length,
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -204,10 +213,7 @@ router.get(
         user_role: req.workspaceMember?.role,
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );

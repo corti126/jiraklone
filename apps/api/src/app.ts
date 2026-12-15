@@ -16,6 +16,8 @@ import statusesRoutes from './routes/statuses';
 import issueExtrasRoutes from './routes/issueExtras';
 import workspaceExtrasRoutes from './routes/workspaceExtras';
 import notificationsRoutes from './routes/notifications';
+import { rateLimit } from './lib/rateLimit';
+import { sendError } from './lib/http';
 
 /**
  * Lee la allowlist de orígenes CORS desde CORS_ALLOWED_ORIGINS
@@ -28,8 +30,20 @@ export function parseAllowedOrigins(raw: string | undefined = process.env.CORS_A
     .filter((origin) => origin.length > 0);
 }
 
-export function createApp(allowedOrigins: string[] = parseAllowedOrigins()) {
+/** Límites por sesión. Se pueden subir en tests que hacen muchas peticiones. */
+export const DEFAULT_RATE_LIMITS = {
+  reads: { max: 300, windowMs: 60_000 },
+  writes: { max: 60, windowMs: 60_000 },
+  // Alta de miembros por email: frena la enumeración de cuentas.
+  memberInvites: { max: 10, windowMs: 10 * 60_000 },
+};
+
+export function createApp(
+  allowedOrigins: string[] = parseAllowedOrigins(),
+  limits: typeof DEFAULT_RATE_LIMITS = DEFAULT_RATE_LIMITS,
+) {
   const app = express();
+  app.disable('x-powered-by');
 
   if (allowedOrigins.length === 0 && process.env.NODE_ENV !== 'test') {
     console.warn('[api] CORS_ALLOWED_ORIGINS está vacío: se rechazarán todas las peticiones de navegador con origen cruzado.');
@@ -50,6 +64,8 @@ export function createApp(allowedOrigins: string[] = parseAllowedOrigins()) {
 
   app.use(cors(corsOptions));
   app.use(express.json());
+  // Express 5 deja req.body undefined sin Content-Type JSON: las rutas desestructuran el body.
+  app.use((req, _res, next) => { req.body ??= {}; next(); });
 
   // Health check
   app.get('/health', (_req, res) => {
@@ -59,6 +75,19 @@ export function createApp(allowedOrigins: string[] = parseAllowedOrigins()) {
       timestamp: new Date().toISOString(),
     });
   });
+
+  // Lo aplica authMiddleware al verificar el token (ver middleware/auth.ts).
+  const readLimit = rateLimit(limits.reads.max, limits.reads.windowMs);
+  const writeLimit = rateLimit(limits.writes.max, limits.writes.windowMs);
+  const inviteLimit = rateLimit(limits.memberInvites.max, limits.memberInvites.windowMs);
+  const MEMBER_ADD = /^\/api\/workspaces\/[^/]+\/members\/?(\?|$)/;
+  app.locals.sessionLimit = ((req, res, next) => {
+    const base = req.method === 'GET' || req.method === 'HEAD' ? readLimit : writeLimit;
+    if (req.method === 'POST' && MEMBER_ADD.test(req.originalUrl)) {
+      return base(req, res, () => inviteLimit(req, res, next));
+    }
+    return base(req, res, next);
+  }) as express.RequestHandler;
 
   // Rutas. Los routers anidados usan Router({ mergeParams: true }) para leer
   // :workspaceId / :projectId del prefijo de montaje.
@@ -80,7 +109,9 @@ export function createApp(allowedOrigins: string[] = parseAllowedOrigins()) {
   // Manejador de errores (Express v5). Los errores 5xx no exponen el mensaje
   // interno fuera de development.
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
-    const status = typeof err?.status === 'number' ? err.status : 500;
+    // JSON mal formado u otros errores de body-parser traen status 4xx; el resto pasa por el mapeo de Prisma.
+    if (typeof err?.status !== 'number') return sendError(res, err);
+    const status = err.status;
     const isDevelopment = process.env.NODE_ENV === 'development';
     console.error('Error:', err);
     res.status(status).json({

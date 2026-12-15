@@ -16,6 +16,7 @@ import { workspaceMemberMiddleware, WorkspaceRole } from '../middleware/workspac
 import prisma from '@taskflow/db';
 import { randomUUID } from 'crypto';
 import { isUuid } from '../lib/ids';
+import { sendError } from '../lib/http';
 
 interface AuthenticatedRequest extends Request {
   userId?: string;
@@ -148,10 +149,7 @@ router.get(
         count: members.length,
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -319,10 +317,7 @@ router.post(
         throw error;
       }
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -346,6 +341,14 @@ router.patch(
       const requesterRole = req.workspaceMember?.role;
       const targetUserId = extractParamId(req, 'userId');
       const { role: newRole } = req.body;
+
+      // OWNER se rechaza más abajo con su propio mensaje; cualquier otro valor fuera del contrato es 400.
+      if (newRole !== 'OWNER' && !ASSIGNABLE_ROLES.OWNER.includes(newRole as WorkspaceRole)) {
+        return res.status(400).json({
+          error: 'Invalid role',
+          detail: `Allowed roles: ${ASSIGNABLE_ROLES.OWNER.join(', ')}`,
+        });
+      }
 
       if (!workspaceId || !requesterUserId || !requesterRole || !targetUserId) {
         return res.status(400).json({
@@ -528,10 +531,7 @@ router.patch(
         throw txError;
       }
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -660,10 +660,7 @@ router.delete(
         throw txError;
       }
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );

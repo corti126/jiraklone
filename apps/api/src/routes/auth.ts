@@ -1,3 +1,4 @@
+import { sendError } from '../lib/http';
 /**
  * TaskFlow - Rutas de autenticación (Express)
  * Endpoint protegido para obtener/crear el perfil del usuario autenticado.
@@ -81,10 +82,7 @@ router.get('/me', authMiddleware, async (req: AuthenticatedRequest, res: Respons
       authenticated: true,
     });
   } catch (error) {
-    return res.status(500).json({
-      error: 'Internal server error',
-      detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-    });
+    return sendError(res, error);
   }
 });
 

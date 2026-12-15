@@ -15,17 +15,13 @@ import prisma from '@taskflow/db';
 import { authMiddleware } from '../middleware/auth';
 import { workspaceMemberMiddleware, WorkspaceRole } from '../middleware/workspace';
 import { isUuid } from '../lib/ids';
+import { sendError } from '../lib/http';
 
 interface AuthenticatedRequest extends Request {
   workspaceMember?: { id: string; workspace_id: string; user_id: string; role: WorkspaceRole; is_active: boolean };
 }
 
 const router = Router({ mergeParams: true });
-const internalError = (res: Response, error: unknown) =>
-  res.status(500).json({
-    error: 'Internal server error',
-    detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-  });
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 const DONE_STATUS = /^(done|hecho|terminad|cerrad|closed|resuelt)/i;
 const actorSelect = { select: { id: true, email: true, full_name: true } } as const;
@@ -39,7 +35,7 @@ router.get('/labels', authMiddleware, workspaceMemberMiddleware('GUEST'), async 
     });
     return res.json({ labels });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 
@@ -63,7 +59,7 @@ router.post('/labels', authMiddleware, workspaceMemberMiddleware('ADMIN'), async
     });
     return res.status(201).json({ label });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 
@@ -78,7 +74,7 @@ router.delete('/labels/:labelId', authMiddleware, workspaceMemberMiddleware('ADM
     await prisma.issueLabel.delete({ where: { id: label.id } });
     return res.json({ message: 'Label deleted' });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 
@@ -96,7 +92,7 @@ router.get('/issue-labels', authMiddleware, workspaceMemberMiddleware('GUEST'), 
     });
     return res.json({ items });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 
@@ -111,7 +107,7 @@ router.get('/activity', authMiddleware, workspaceMemberMiddleware('GUEST'), asyn
     });
     return res.json({ activity });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 
@@ -188,7 +184,7 @@ router.get('/summary', authMiddleware, workspaceMemberMiddleware('GUEST'), async
       activity,
     });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 

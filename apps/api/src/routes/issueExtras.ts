@@ -16,6 +16,7 @@ import prisma from '@taskflow/db';
 import { authMiddleware } from '../middleware/auth';
 import { workspaceMemberMiddleware, WorkspaceRole } from '../middleware/workspace';
 import { isUuid } from '../lib/ids';
+import { sendError } from '../lib/http';
 import { notifyUsers, recordActivity } from '../lib/activity';
 
 interface AuthenticatedRequest extends Request {
@@ -29,11 +30,6 @@ const param = (req: Request, name: string) => {
   return typeof v === 'string' ? v : undefined;
 };
 const MODERATORS: WorkspaceRole[] = ['OWNER', 'ADMIN'];
-const internalError = (res: Response, error: unknown) =>
-  res.status(500).json({
-    error: 'Internal server error',
-    detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-  });
 
 async function findIssue(req: AuthenticatedRequest) {
   const workspaceId = req.workspaceMember?.workspace_id;
@@ -61,7 +57,7 @@ router.get('/comments', authMiddleware, workspaceMemberMiddleware('GUEST'), asyn
     });
     return res.json({ comments });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 
@@ -82,7 +78,7 @@ router.post('/comments', authMiddleware, workspaceMemberMiddleware('MEMBER'), as
     await notifyUsers(issue.workspace_id, [issue.assignee_id, issue.created_by_id], actorId, { type: 'comment', content: `Nuevo comentario en ${key}: ${issue.title}`, issueId: issue.id, entityType: 'comment', entityId: comment.id });
     return res.status(201).json({ comment });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 
@@ -102,7 +98,7 @@ router.delete('/comments/:commentId', authMiddleware, workspaceMemberMiddleware(
     await prisma.issueComment.delete({ where: { id: comment.id } });
     return res.json({ message: 'Comment deleted' });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 
@@ -131,7 +127,7 @@ router.put('/labels', authMiddleware, workspaceMemberMiddleware('MEMBER'), async
     await recordActivity({ workspaceId: issue.workspace_id, actorId: req.workspaceMember!.user_id, entityType: 'issue', entityId: issue.id, issueId: issue.id, action: 'labels_changed', changed: { key: `${issue.project.project_key}-${issue.issue_number}`, title: issue.title, project_id: issue.project_id, label_ids: labelIds } });
     return res.json({ label_ids: labelIds });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 
@@ -147,7 +143,7 @@ router.get('/activity', authMiddleware, workspaceMemberMiddleware('GUEST'), asyn
     });
     return res.json({ activity });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 

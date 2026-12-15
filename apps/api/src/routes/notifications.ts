@@ -10,24 +10,30 @@ import { Router, Request, Response } from 'express';
 import prisma from '@taskflow/db';
 import { authMiddleware } from '../middleware/auth';
 import { isUuid } from '../lib/ids';
+import { sendError } from '../lib/http';
 
 interface AuthenticatedRequest extends Request {
   userId?: string;
 }
 
 const router = Router();
-const internalError = (res: Response, error: unknown) =>
-  res.status(500).json({
-    error: 'Internal server error',
-    detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-  });
 
 router.get('/', authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.userId!;
+    // Solo notificaciones sin issue o de workspaces donde el usuario sigue siendo miembro
+    // activo: quien sale de un workspace deja de ver títulos de sus issues.
+    const memberships = await prisma.workspaceMember.findMany({
+      where: { user_id: userId, is_active: true },
+      select: { workspace_id: true },
+    });
+    const visible = {
+      user_id: userId,
+      OR: [{ issue_id: null }, { issue: { workspace_id: { in: memberships.map((m) => m.workspace_id) } } }],
+    };
     const [notifications, unread] = await Promise.all([
       prisma.notification.findMany({
-        where: { user_id: userId },
+        where: visible,
         orderBy: { createdAt: 'desc' },
         take: 30,
         select: {
@@ -35,11 +41,11 @@ router.get('/', authMiddleware, async (req: AuthenticatedRequest, res: Response)
           issue: { select: { project_id: true, workspace_id: true } },
         },
       }),
-      prisma.notification.count({ where: { user_id: userId, is_read: false } }),
+      prisma.notification.count({ where: { ...visible, is_read: false } }),
     ]);
     return res.json({ notifications, unread });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 
@@ -54,7 +60,7 @@ router.patch('/:id/read', authMiddleware, async (req: AuthenticatedRequest, res:
     if (result.count === 0) return res.status(404).json({ error: 'Notification not found' });
     return res.json({ message: 'Notification marked as read' });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 
@@ -66,7 +72,7 @@ router.post('/read-all', authMiddleware, async (req: AuthenticatedRequest, res: 
     });
     return res.json({ updated: result.count });
   } catch (error) {
-    return internalError(res, error);
+    return sendError(res, error);
   }
 });
 

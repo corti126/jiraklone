@@ -109,7 +109,7 @@ export function workspaceMemberMiddleware(requiredRole: WorkspaceRole = 'MEMBER'
         return;
       }
 
-      if (!membership.is_active) {
+      if (!membership.is_active || !membership.workspace.is_active) {
         res.status(403).json({
           error: 'Insufficient permissions',
           detail: 'Workspace membership is not active',

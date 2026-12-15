@@ -4,7 +4,7 @@
  * Componentes visuales base de JiraKlone (clases tf-* de app/globals.css).
  * Los componentes de components/ui/* dependían de Tailwind, que no está instalado.
  */
-import { CSSProperties, ReactNode, useEffect } from 'react';
+import { CSSProperties, ReactNode, RefObject, useEffect, useRef } from 'react';
 import { Label, PersonRef, personName, Priority, PRIORITY_LABEL } from '../lib/api';
 
 export type IconName =
@@ -111,15 +111,48 @@ export function ErrorAlert({ message, onRetry }: { message: string | null; onRet
   );
 }
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Diálogo accesible: al abrir lleva el foco adentro (si nada lo tomó con autoFocus),
+ * lo mantiene dentro con Tab / Shift+Tab y al cerrar lo devuelve a donde estaba.
+ */
+export function useFocusTrap(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const previous = document.activeElement as HTMLElement | null;
+    if (!root.contains(document.activeElement)) root.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.getClientRects().length > 0);
+      if (items.length === 0) { e.preventDefault(); return; }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!root.contains(active)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && (active === first || active === root)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      if (previous?.isConnected) previous.focus();
+    };
+  }, [ref]);
+}
+
 export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusTrap(ref);
   return (
     <div className="tf-modal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="tf-modal" role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={ref} tabIndex={-1} className="tf-modal" role="dialog" aria-modal="true" aria-label={title}>
         <div className="tf-modal-head"><h2>{title}</h2></div>
         <div className="tf-modal-body">{children}</div>
         {footer && <div className="tf-modal-foot">{footer}</div>}

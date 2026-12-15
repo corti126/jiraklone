@@ -17,6 +17,7 @@ import { workspaceMemberMiddleware, WorkspaceRole } from '../middleware/workspac
 import prisma from '@taskflow/db';
 import { randomUUID } from 'crypto';
 import { isUuid } from '../lib/ids';
+import { sendError } from '../lib/http';
 import { recordActivity } from '../lib/activity';
 
 interface AuthenticatedRequest extends Request {
@@ -43,6 +44,37 @@ const router = Router({ mergeParams: true });
 const CAN_CREATE_PROJECT: WorkspaceRole[] = ['OWNER', 'ADMIN', 'MEMBER'];
 // Roles que pueden editar/eliminar proyectos
 const CAN_MANAGE_PROJECT: WorkspaceRole[] = ['OWNER', 'ADMIN'];
+
+// Límites de las columnas VarChar del schema (más largo => P2000).
+const PROJECT_KEY = /^[A-Z][A-Z0-9]{0,9}$/;
+const isNullableString = (v: unknown, max: number) => v === null || (typeof v === 'string' && v.length <= max);
+
+/** Tipos, longitudes y formato de los campos de proyecto. Devuelve el error 400 o null. */
+function invalidProjectFields(body: Record<string, unknown>, creating: boolean): { error: string; detail: string } | null {
+  const { name, slug, project_key, description, icon_url, is_active, archived_at } = body;
+  if (creating || name !== undefined) {
+    if (typeof name !== 'string' || name.trim().length === 0) return { error: 'Name is required', detail: 'Provide a valid project name' };
+    if (name.trim().length > 100) return { error: 'Invalid name', detail: 'Max 100 characters' };
+  }
+  if (creating || project_key !== undefined) {
+    if (typeof project_key !== 'string' || project_key.trim().length === 0) {
+      return { error: 'Project key is required', detail: 'Provide a project key (e.g., WEB, API, MOBILE)' };
+    }
+    if (!PROJECT_KEY.test(project_key.trim().toUpperCase())) {
+      return { error: 'Invalid project key', detail: 'Use 1-10 letters or digits, starting with a letter (e.g., WEB, API2)' };
+    }
+  }
+  if (slug !== undefined && slug !== null && slug !== '' && !(typeof slug === 'string' && /^[a-z0-9-]{1,50}$/.test(slug))) {
+    return { error: 'Invalid slug', detail: 'Use up to 50 lowercase letters, digits or hyphens' };
+  }
+  if (description !== undefined && !isNullableString(description, 2000)) return { error: 'Invalid description', detail: 'Max 2000 characters' };
+  if (icon_url !== undefined && !isNullableString(icon_url, 500)) return { error: 'Invalid icon_url', detail: 'Max 500 characters' };
+  if (is_active !== undefined && typeof is_active !== 'boolean') return { error: 'Invalid is_active', detail: 'Must be a boolean' };
+  if (archived_at !== undefined && archived_at !== null && (typeof archived_at !== 'string' || Number.isNaN(Date.parse(archived_at)))) {
+    return { error: 'Invalid archived_at', detail: 'Must be an ISO date string or null' };
+  }
+  return null;
+}
 
 function extractParamId(req: Request, paramName: string): string | undefined {
   const val = req.params[paramName];
@@ -83,21 +115,11 @@ router.post(
 
       const { name, slug, project_key, description, icon_url, settings } = req.body;
 
-      if (!name || typeof name !== 'string' || name.trim().length === 0) {
-        return res.status(400).json({
-          error: 'Name is required',
-          detail: 'Provide a valid project name',
-        });
-      }
+      const invalidCreate = invalidProjectFields(req.body ?? {}, true);
+      if (invalidCreate) return res.status(400).json(invalidCreate);
 
-      if (!project_key || typeof project_key !== 'string' || project_key.trim().length === 0) {
-        return res.status(400).json({
-          error: 'Project key is required',
-          detail: 'Provide a project key (e.g., WEB, API, MOBILE)',
-        });
-      }
-
-      const projectSlug = slug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      // slug es VarChar(50) y el nombre admite 100.
+      const projectSlug = slug || name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'proyecto';
       const projectKey = project_key.trim().toUpperCase();
       const projectId = randomUUID();
 
@@ -151,10 +173,7 @@ router.post(
         throw error;
       }
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -214,10 +233,7 @@ router.get(
         count: projects.length,
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -283,10 +299,7 @@ router.get(
         project,
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -305,6 +318,16 @@ router.patch(
       const workspaceId = req.workspaceMember?.workspace_id;
       const projectId = extractParamId(req, 'projectId');
       const { name, slug, project_key, description, icon_url, settings, is_active, archived_at } = req.body;
+
+      // Archivar o restaurar equivale al DELETE: solo OWNER.
+      if ((is_active !== undefined || archived_at !== undefined) && req.workspaceMember?.role !== 'OWNER') {
+        return res.status(403).json({
+          error: 'Insufficient permissions',
+          detail: `${req.workspaceMember?.role} cannot archive or restore projects`,
+        });
+      }
+      const invalidPatch = invalidProjectFields(req.body ?? {}, false);
+      if (invalidPatch) return res.status(400).json(invalidPatch);
 
       if (!workspaceId || !projectId) {
         return res.status(400).json({
@@ -338,7 +361,7 @@ router.patch(
             icon_url: icon_url !== undefined ? icon_url : undefined,
             settings: settings !== undefined ? settings : undefined,
             is_active: is_active !== undefined ? is_active : undefined,
-            archived_at: archived_at !== undefined ? archived_at : undefined,
+            archived_at: archived_at !== undefined ? (archived_at === null ? null : new Date(archived_at)) : undefined,
           },
           select: {
             id: true,
@@ -367,10 +390,7 @@ router.patch(
         throw error;
       }
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -444,10 +464,7 @@ router.delete(
         project_id: projectId,
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );

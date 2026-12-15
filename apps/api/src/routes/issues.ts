@@ -19,6 +19,7 @@ import { workspaceMemberMiddleware, WorkspaceRole } from '../middleware/workspac
 import prisma from '@taskflow/db';
 import { randomUUID } from 'crypto';
 import { isUuid } from '../lib/ids';
+import { sendError } from '../lib/http';
 import { notifyUsers, recordActivity } from '../lib/activity';
 
 interface AuthenticatedRequest extends Request {
@@ -62,6 +63,34 @@ const INVALID_PRIORITY = {
   error: 'Invalid priority',
   detail: `priority must be one of: ${ISSUE_PRIORITIES.join(', ')}`,
 };
+
+const MAX_TITLE = 500; // VarChar(500) del schema y maxLength de la web
+const MAX_DESCRIPTION = 20000;
+
+/** Tipos y longitudes de los campos editables. Devuelve el error 400 o null. */
+function invalidIssueFields(body: Record<string, unknown>, creating: boolean): { error: string; detail: string } | null {
+  const { title, description, story_point, is_active, resolved_at } = body;
+  if (creating || title !== undefined) {
+    if (typeof title !== 'string' || title.trim().length === 0) {
+      return { error: 'Title is required', detail: 'Provide a valid issue title' };
+    }
+    if (title.trim().length > MAX_TITLE) return { error: 'Title too long', detail: `Max ${MAX_TITLE} characters` };
+  }
+  if (description !== undefined && description !== null && (typeof description !== 'string' || description.length > MAX_DESCRIPTION)) {
+    return { error: 'Invalid description', detail: `Must be null or a string of at most ${MAX_DESCRIPTION} characters` };
+  }
+  if (story_point !== undefined && story_point !== null
+    && !(typeof story_point === 'number' && Number.isInteger(story_point) && story_point >= 0 && story_point <= 1000)) {
+    return { error: 'Invalid story_point', detail: 'Must be an integer between 0 and 1000' };
+  }
+  if (is_active !== undefined && typeof is_active !== 'boolean') {
+    return { error: 'Invalid is_active', detail: 'Must be a boolean' };
+  }
+  if (resolved_at !== undefined && resolved_at !== null && (typeof resolved_at !== 'string' || Number.isNaN(Date.parse(resolved_at)))) {
+    return { error: 'Invalid resolved_at', detail: 'Must be an ISO date string or null' };
+  }
+  return null;
+}
 
 function extractParamId(req: Request, paramName: string): string | undefined {
   const val = req.params[paramName];
@@ -114,10 +143,16 @@ router.post(
         story_point,
       } = req.body;
 
-      if (!title || typeof title !== 'string' || title.trim().length === 0) {
-        return res.status(400).json({
-          error: 'Title is required',
-          detail: 'Provide a valid issue title',
+      const invalidCreate = invalidIssueFields(req.body ?? {}, true);
+      if (invalidCreate) return res.status(400).json(invalidCreate);
+
+      // Un MEMBER elige el estado inicial (la columna donde crea), pero solo puede
+      // asignarse a sí mismo: asignar a otros es exclusivo de OWNER/ADMIN.
+      if (assignee_id && assignee_id !== requesterUserId
+        && !CAN_CHANGE_STATUS_OR_ASSIGNEE.includes(requesterRole as WorkspaceRole)) {
+        return res.status(403).json({
+          error: 'Insufficient permissions',
+          detail: `${requesterRole} can only assign issues to themselves`,
         });
       }
 
@@ -219,19 +254,20 @@ router.post(
         const issue = await prisma.$transaction(async (tx) => {
           // Bloquear la fila del proyecto para generar issue_number de forma segura
           // bajo concurrencia.
-          const projectRow = await tx.project.findUnique({
-            where: { id: projectId },
-            select: { id: true },
-          });
-          if (!projectRow) {
+          const locked = await tx.$queryRawUnsafe(
+            'SELECT id FROM "project" WHERE id = $1 FOR UPDATE',
+            projectId
+          ) as unknown[];
+          if (!locked || locked.length === 0) {
             throw new Error('Project not found during transaction');
           }
 
-          // Contar issues existentes para generar el siguiente número
-          const existingCount = await tx.issue.count({
+          // MAX + 1 (no count + 1): los números no se reutilizan aunque falten filas.
+          const last = await tx.issue.aggregate({
             where: { project_id: projectId },
+            _max: { issue_number: true },
           });
-          const issueNumber = existingCount + 1;
+          const issueNumber = (last._max.issue_number ?? 0) + 1;
 
           const issue = await tx.issue.create({
             data: {
@@ -291,10 +327,7 @@ router.post(
         throw error;
       }
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -363,13 +396,19 @@ router.get(
         else where.id = { in: [] };
       }
       if (is_active !== undefined) where.is_active = is_active === 'true';
-      if (priority !== undefined) where.priority = priority;
+      if (priority !== undefined) {
+        if (!isValidPriority(priority)) return res.status(400).json(INVALID_PRIORITY);
+        where.priority = priority;
+      }
       if (typeof req.query.search === 'string' && req.query.search.trim()) {
         where.title = { contains: req.query.search.trim().slice(0, 100), mode: 'insensitive' };
       }
 
-      const pageNum = Math.max(1, parseInt(page as string, 10));
-      const limitNum = Math.max(1, Math.min(100, parseInt(limit as string, 10)));
+      // Valores no numéricos (NaN) o enormes llegaban a Prisma como skip/take inválidos (500).
+      const parsedPage = parseInt(String(page), 10);
+      const parsedLimit = parseInt(String(limit), 10);
+      const pageNum = Number.isNaN(parsedPage) ? 1 : Math.min(10_000, Math.max(1, parsedPage));
+      const limitNum = Number.isNaN(parsedLimit) ? 50 : Math.max(1, Math.min(100, parsedLimit));
       const skip = (pageNum - 1) * limitNum;
 
       const [issues, total] = await Promise.all([
@@ -410,10 +449,7 @@ router.get(
         totalPages: Math.ceil(total / limitNum),
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -516,10 +552,7 @@ router.get(
         issue,
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -565,6 +598,26 @@ router.patch(
 
       const requesterRoleTyped = requesterRole as WorkspaceRole;
 
+      // Permisos antes de cualquier consulta: así un rol sin permiso no puede usar las
+      // validaciones de status/assignee para averiguar qué ids existen.
+      const canChangeStatusOrAssignee = CAN_CHANGE_STATUS_OR_ASSIGNEE.includes(requesterRoleTyped);
+      const deniedField =
+        status_id !== undefined && !canChangeStatusOrAssignee ? 'status'
+          : assignee_id !== undefined && !canChangeStatusOrAssignee ? 'assignee'
+            : resolved_at !== undefined && !canChangeStatusOrAssignee ? 'resolution date'
+              // Archivar o restaurar equivale al DELETE: solo OWNER.
+              : is_active !== undefined && !CAN_DELETE_ISSUE.includes(requesterRoleTyped) ? 'archived state'
+                : null;
+      if (deniedField) {
+        return res.status(403).json({
+          error: 'Insufficient permissions',
+          detail: `${requesterRole} cannot change issue ${deniedField}`,
+        });
+      }
+
+      const invalidPatch = invalidIssueFields(req.body ?? {}, false);
+      if (invalidPatch) return res.status(400).json(invalidPatch);
+
       // null no es válido: la columna priority es NOT NULL (antes daba 500).
       if (priority !== undefined && !isValidPriority(priority)) {
         return res.status(400).json(INVALID_PRIORITY);
@@ -602,6 +655,7 @@ router.patch(
           title: true,
           description: true,
           priority: true,
+          is_active: true,
         },
       }) : null;
 
@@ -675,28 +729,6 @@ router.patch(
         }
       }
 
-      // Verificar permisos para cambiar status o assignee
-      const canChangeStatusOrAssignee = CAN_CHANGE_STATUS_OR_ASSIGNEE.includes(
-        requesterRoleTyped
-      );
-
-      if (status_id !== undefined && !canChangeStatusOrAssignee) {
-        return res.status(403).json({
-          error: 'Insufficient permissions',
-          detail: `${requesterRole} cannot change issue status`,
-        });
-      }
-
-      if (assignee_id !== undefined && !canChangeStatusOrAssignee) {
-        return res.status(403).json({
-          error: 'Insufficient permissions',
-          detail: `${requesterRole} cannot change issue assignee`,
-        });
-      }
-
-      // Autoelevación: un miembro no puede asignarse a sí mismo como forma de escalar privilegios
-      // (esto ya está cubierto por el rol, pero verificamos consistencia)
-
       try {
         const updated = await prisma.issue.update({
           where: {
@@ -713,7 +745,8 @@ router.patch(
             epic_id: epic_id !== undefined ? epic_id : undefined,
             story_point: story_point !== undefined ? story_point : undefined,
             is_active: is_active !== undefined ? is_active : undefined,
-            resolved_at: resolved_at !== undefined ? resolved_at : undefined,
+            // Date: Prisma solo acepta ISO completo como string; "2020-01-01" pasaría la validación y fallaría.
+            resolved_at: resolved_at !== undefined ? (resolved_at === null ? null : new Date(resolved_at)) : undefined,
           },
           select: {
             id: true,
@@ -734,7 +767,7 @@ router.patch(
         });
 
         // Actividad: solo los campos que realmente cambiaron.
-        const tracked = ['title', 'description', 'status_id', 'assignee_id', 'priority'] as const;
+        const tracked = ['title', 'description', 'status_id', 'assignee_id', 'priority', 'is_active'] as const;
         const changed: Record<string, unknown> = {};
         const old: Record<string, unknown> = {};
         for (const field of tracked) {
@@ -762,10 +795,7 @@ router.patch(
         throw error;
       }
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -849,10 +879,7 @@ router.delete(
         issue_id: issueId,
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );

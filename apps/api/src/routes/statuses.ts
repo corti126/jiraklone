@@ -14,6 +14,7 @@ import { workspaceMemberMiddleware, WorkspaceRole } from '../middleware/workspac
 import prisma from '@taskflow/db';
 import { randomUUID } from 'crypto';
 import { isUuid } from '../lib/ids';
+import { sendError } from '../lib/http';
 
 interface AuthenticatedRequest extends Request {
   userId?: string;
@@ -25,6 +26,27 @@ interface AuthenticatedRequest extends Request {
     role: WorkspaceRole;
     is_active: boolean;
   };
+}
+
+// Mismo formato que el color de labels: se usa como estilo en el navegador.
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+const MAX_STATUS_NAME = 50;
+
+/** name/color/position de un status. Devuelve el error 400 o null. */
+function invalidStatusFields(body: Record<string, unknown>, creating: boolean): { error: string; detail?: string } | null {
+  const { name, color, position } = body;
+  if (creating || name !== undefined) {
+    if (typeof name !== 'string' || name.trim().length === 0) return { error: 'Status name is required' };
+    if (name.trim().length > MAX_STATUS_NAME) return { error: 'Status name too long', detail: `Max ${MAX_STATUS_NAME} characters` };
+  }
+  if (color !== undefined && color !== null && color !== '' && (typeof color !== 'string' || !HEX_COLOR.test(color))) {
+    return { error: 'Invalid color', detail: 'Use #RRGGBB' };
+  }
+  // En el alta una position inválida cae a 0 (contrato previo); en la edición se rechaza.
+  if (!creating && position !== undefined && !(Number.isInteger(position) && (position as number) >= 0 && (position as number) <= 1000)) {
+    return { error: 'Invalid position', detail: 'Must be an integer between 0 and 1000' };
+  }
+  return null;
 }
 
 const router = Router({ mergeParams: true });
@@ -99,10 +121,7 @@ router.get(
         project_key: project.project_key,
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -161,11 +180,8 @@ router.post(
 
       const { name, color } = req.body;
 
-      if (!name || typeof name !== 'string' || name.trim().length === 0) {
-        return res.status(400).json({
-          error: 'Status name is required',
-        });
-      }
+      const invalidCreate = invalidStatusFields(req.body ?? {}, true);
+      if (invalidCreate) return res.status(400).json(invalidCreate);
 
       try {
         const status = await prisma.projectStatus.create({
@@ -199,10 +215,7 @@ router.post(
         throw error;
       }
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -261,10 +274,7 @@ router.get(
         status,
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -321,12 +331,15 @@ router.patch(
         });
       }
 
+      const invalidUpdate = invalidStatusFields(req.body ?? {}, false);
+      if (invalidUpdate) return res.status(400).json(invalidUpdate);
+
       const updateData: any = {};
 
       if (req.body.name !== undefined) {
         updateData.name = req.body.name.trim();
       }
-      if (req.body.color !== undefined) {
+      if (req.body.color) {
         updateData.color = req.body.color;
       }
       if (req.body.position !== undefined) {
@@ -348,10 +361,7 @@ router.patch(
         status: updated,
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );
@@ -416,10 +426,7 @@ router.delete(
         message: 'Status deleted successfully',
       });
     } catch (error) {
-      return res.status(500).json({
-        error: 'Internal server error',
-        detail: process.env.NODE_ENV === 'development' ? String(error) : undefined,
-      });
+      return sendError(res, error);
     }
   }
 );

@@ -48,6 +48,7 @@ h2 { font-size: 1rem; font-weight: 600; }
 h3 { font-size: .875rem; font-weight: 600; }
 button { font: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tf-drawer:focus, .tf-modal:focus { outline: none; } /* el foco programático al abrir no necesita contorno */
 
 /* ---------- Layout con sidebar ---------- */
 .tf-app { display: flex; min-height: 100vh; }

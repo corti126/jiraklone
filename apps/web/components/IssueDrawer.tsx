@@ -5,7 +5,7 @@ import {
   Activity, apiFetch, canEditIssues, canManage, canMoveIssues, Comment, describeActivity, Issue, Label, Member,
   personName, PRIORITIES, PRIORITY_LABEL, Status, timeAgo,
 } from '../lib/api';
-import { Avatar, Icon, LabelChip, Skeleton } from './tf';
+import { Avatar, Icon, LabelChip, Skeleton, useFocusTrap } from './tf';
 
 interface Props {
   issue: Issue;
@@ -135,10 +135,12 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
 
   const selectedLabels = labels.filter((l) => issueLabelIds.includes(l.id));
 
+  const panelRef = useRef<HTMLElement>(null);
+  useFocusTrap(panelRef);
   return (
     <>
       <div className="tf-drawer-bg" onClick={onClose} />
-      <aside className="tf-drawer" role="dialog" aria-modal="true" aria-label={`Issue ${projectKey}-${issue.issue_number}`}>
+      <aside ref={panelRef} tabIndex={-1} className="tf-drawer" role="dialog" aria-modal="true" aria-label={`Issue ${projectKey}-${issue.issue_number}`}>
         <div className="tf-drawer-head">
           <span className="tf-key" style={{ fontSize: 13 }}>{projectKey}-{issue.issue_number}</span>
           {saving && <span className="tf-faint">Guardando…</span>}

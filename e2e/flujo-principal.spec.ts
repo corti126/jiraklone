@@ -118,6 +118,11 @@ test.describe('Flujo principal', () => {
     await expect(crumbs.getByRole('link', { name: `E2E ${stamp}` })).toBeVisible();
     await expect(crumbs.getByText('Proyecto E2E', { exact: true })).toBeVisible();
     await page.getByRole('article', { name: /E2E-1/ }).click();
+    // Foco: entra al panel, Shift+Tab no lo saca y al cerrar vuelve a la tarjeta
+    const labelDrawer = page.getByRole('dialog', { name: 'Issue E2E-1' });
+    await expect(labelDrawer).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(labelDrawer.locator(':focus')).toHaveCount(1);
     const labelPut = page.waitForResponse((r) => r.request().method() === 'PUT' && /\/labels$/.test(r.url()));
     await page.getByRole('dialog', { name: 'Issue E2E-1' }).getByRole('button', { name: 'Bug' }).click();
     expect((await labelPut).status()).toBe(200);
@@ -125,6 +130,7 @@ test.describe('Flujo principal', () => {
     // o la recarga vuelve a abrir el panel desde la URL.
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: 'Issue E2E-1' })).toBeHidden();
+    await expect(page.getByRole('article', { name: /E2E-1/ })).toBeFocused();
     await expect(page).not.toHaveURL(/[?&]issue=/);
     await page.reload();
     await expect(page.getByRole('dialog')).toHaveCount(0);

@@ -173,6 +173,10 @@ export async function authMiddleware(
       role: payload.role,
     };
 
+    // Límite por usuario verificado (lo configura createApp): con el sub del token
+    // ya validado nadie puede gastar el cupo de otra persona.
+    const sessionLimit = req.app?.locals?.sessionLimit as ((rq: Request, rs: Response, nx: NextFunction) => void) | undefined;
+    if (sessionLimit) return sessionLimit(req, res, next);
     next();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

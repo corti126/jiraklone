@@ -99,6 +99,7 @@ const fakeDb = vi.hoisted(() => {
     if (!where) return true;
     return Object.entries(where).every(([key, expected]) => {
       if (expected === undefined) return true;
+      if (key === 'OR' && Array.isArray(expected)) return expected.some((w) => matches(model, row, w as Where));
       if (key === 'workspace_id_user_id' && isPlainObject(expected)) {
         return row.workspace_id === expected.workspace_id && row.user_id === expected.user_id;
       }
@@ -122,7 +123,8 @@ const fakeDb = vi.hoisted(() => {
       if (isPlainObject(expected)) {
         throw new Error(`fakeDb: filtro no soportado ${model}.${key}=${JSON.stringify(expected)}`);
       }
-      return row[key] === expected;
+      // Una columna ausente en el fixture equivale a NULL en la base.
+      return row[key] === expected || (expected === null && row[key] === undefined);
     });
   }
 
@@ -244,6 +246,15 @@ const fakeDb = vi.hoisted(() => {
         Object.assign(row, changes, { updatedAt: new Date() });
         return shape(model, row, args);
       },
+      aggregate: async (args: { where?: Where; _max?: Record<string, true> }) => {
+        const matched = rows().filter((row) => matches(model, row, args.where));
+        const _max: Record<string, unknown> = {};
+        for (const k of Object.keys(args._max ?? {})) {
+          const values = matched.map((r) => r[k]).filter((v) => v !== null && v !== undefined) as number[];
+          _max[k] = values.length ? Math.max(...values) : null;
+        }
+        return { _max };
+      },
       groupBy: async (args: { by: string[]; where?: Where; _count?: { _all: true } }) => {
         const groups = new Map<string, Row>();
         for (const r of rows().filter((row) => matches(model, row, args.where))) {
@@ -286,7 +297,12 @@ const fakeDb = vi.hoisted(() => {
   const RAW_LOCK_WORKSPACE = 'SELECT id FROM "workspace" WHERE id = $1 FOR UPDATE';
   const RAW_COUNT_OWNERS =
     'SELECT COUNT(*)::int AS count FROM "workspace_member" WHERE "workspace_id" = $1 AND "role" = \'OWNER\' AND "is_active" = TRUE';
+  const RAW_LOCK_PROJECT = 'SELECT id FROM "project" WHERE id = $1 FOR UPDATE';
   async function queryRawUnsafe(sql: string, ...params: unknown[]) {
+    if (sql === RAW_LOCK_PROJECT) {
+      assertUuidValues({ project_id: params[0] });
+      return (tables.project ?? []).filter((p) => p.id === params[0]).map((p) => ({ id: p.id }));
+    }
     // En las dos sentencias $1 es workspace.id / workspace_member.workspace_id (uuid).
     assertUuidValues({ workspace_id: params[0] });
     if (sql === RAW_LOCK_WORKSPACE) {
@@ -333,6 +349,7 @@ vi.mock('@taskflow/db', () => ({ default: fakeDb.client, prisma: fakeDb.client }
 
 // La app se importa DESPUÉS de definir los mocks (vi.mock se eleva).
 import { createApp } from './app';
+import { sendError } from './lib/http';
 
 // ==========================================
 // Datos de prueba: dos workspaces aislados
@@ -429,7 +446,9 @@ let baseUrl: string;
 
 beforeAll(async () => {
   process.env.SUPABASE_PROJECT_REF = PROJECT_REF;
-  server = createApp([ALLOWED_ORIGIN]).listen(0, '127.0.0.1');
+  // Límites altos: la suite reutiliza un token por usuario. El limitador tiene su propio test.
+  const high = { max: 100_000, windowMs: 60_000 };
+  server = createApp([ALLOWED_ORIGIN], { reads: high, writes: high, memberInvites: high }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -934,9 +953,9 @@ describe('Members - PATCH (cambiar rol)', () => {
     expect(memberRow(ID.wsA, USERS.memberA)?.role).toBe('MEMBER');
   });
 
-  it('COMPORTAMIENTO ACTUAL: rol inválido → 403 (en POST el mismo caso da 400)', async () => {
-    expect((await patch(USERS.ownerA, USERS.memberA, 'admin')).status).toBe(403);
-    expect((await patch(USERS.ownerA, USERS.memberA, undefined)).status).toBe(403);
+  it('rol inválido o ausente → 400, igual que en POST', async () => {
+    expect((await patch(USERS.ownerA, USERS.memberA, 'admin')).status).toBe(400);
+    expect((await patch(USERS.ownerA, USERS.memberA, undefined)).status).toBe(400);
     expect(memberRow(ID.wsA, USERS.memberA)?.role).toBe('MEMBER');
   });
 });
@@ -1275,6 +1294,139 @@ describe('Members - alta por email', () => {
     expect(res.status).toBe(201);
     expect(fakeDb.tables.workspaceMember.some((m) => m.user_id === USERS.newcomer && m.workspace_id === ID.wsA)).toBe(true);
     expect((await api('POST', `/api/workspaces/${ID.wsA}/members`, { user: USERS.adminA, body: { email: 'nadie@example.com' } })).status).toBe(404);
+  });
+});
+
+describe('Fase 3.1 - permisos y validación', () => {
+  const issueUrl = (id = ID.issueA1) => `/api/workspaces/${ID.wsA}/projects/${ID.projA}/issues/${id}`;
+  const issuesUrl = `/api/workspaces/${ID.wsA}/projects/${ID.projA}/issues`;
+
+  it('MEMBER no archiva, restaura ni fija resolved_at por PATCH; OWNER sí archiva', async () => {
+    expect((await api('PATCH', issueUrl(), { user: USERS.memberA, body: { is_active: false } })).status).toBe(403);
+    expect((await api('PATCH', issueUrl(), { user: USERS.adminA, body: { is_active: false } })).status).toBe(403);
+    expect((await api('PATCH', issueUrl(), { user: USERS.memberA, body: { resolved_at: new Date().toISOString() } })).status).toBe(403);
+    expect(issueRow(ID.issueA1)!.is_active).toBe(true);
+    expect((await api('PATCH', issueUrl(), { user: USERS.ownerA, body: { is_active: false } })).status).toBe(200);
+    expect(issueRow(ID.issueA1)!.is_active).toBe(false);
+  });
+
+  it('MEMBER sin permiso recibe 403 antes de validar ids (sin oráculo de membresía)', async () => {
+    const random = await api('PATCH', issueUrl(), { user: USERS.memberA, body: { assignee_id: ID.missing } });
+    const member = await api('PATCH', issueUrl(), { user: USERS.memberA, body: { assignee_id: USERS.adminA } });
+    expect([random.status, member.status]).toEqual([403, 403]);
+  });
+
+  it('MEMBER crea en una columna y puede asignarse a sí mismo, pero no a otros', async () => {
+    const other = await api('POST', issuesUrl, { user: USERS.memberA, body: { title: 'x', assignee_id: USERS.adminA } });
+    expect(other.status).toBe(403);
+    const self = await api('POST', issuesUrl, { user: USERS.memberA, body: { title: 'y', assignee_id: USERS.memberA, status_id: ID.statusA } });
+    expect(self.status).toBe(201);
+  });
+
+  it('issue_number usa MAX + 1 (no se reutiliza aunque falten números)', async () => {
+    issueRow(ID.issueA1)!.issue_number = 41;
+    const res = await api('POST', issuesUrl, { user: USERS.memberA, body: { title: 'siguiente' } });
+    expect((res.body.issue as { issue_number: number }).issue_number).toBe(42);
+  });
+
+  it('tipos y longitudes inválidos → 400, no 500', async () => {
+    const cases: [string, string, unknown][] = [
+      ['POST', issuesUrl, { title: 'a'.repeat(501) }],
+      ['PATCH', issueUrl(), { title: 123 }],
+      ['PATCH', issueUrl(), { story_point: 'tres' }],
+      ['PATCH', issueUrl(), { description: { html: true } }],
+      ['POST', `/api/workspaces/${ID.wsA}/projects`, { name: 'P', project_key: 'DEMASIADO-LARGA' }],
+      ['POST', `/api/workspaces/${ID.wsA}/projects`, { name: 'n'.repeat(101), project_key: 'OK' }],
+      ['PATCH', `/api/workspaces/${ID.wsA}/projects/${ID.projA}/statuses/${ID.statusA}`, { color: 'url(https://x)' }],
+      ['POST', `/api/workspaces/${ID.wsA}/projects/${ID.projA}/statuses`, { name: 'S', color: 'red' }],
+      ['POST', '/api/workspaces', { name: 'W', theme_color: 'url(x)' }],
+    ];
+    for (const [method, url, body] of cases) {
+      const res = await api(method, url, { user: USERS.ownerA, body });
+      expect(res.status, `${method} ${url} ${JSON.stringify(body)}`).toBe(400);
+    }
+  });
+
+  it('listado: page/limit no numéricos usan valores por defecto y priority inválida → 400', async () => {
+    expect((await api('GET', `${issuesUrl}?page=abc&limit=xyz`, { user: USERS.memberA })).status).toBe(200);
+    expect((await api('GET', `${issuesUrl}?priority=bogus`, { user: USERS.memberA })).status).toBe(400);
+  });
+
+  it('POST sin Content-Type JSON → 400 (antes TypeError → 500)', async () => {
+    const res = await api('POST', '/api/workspaces', { user: USERS.ownerA, headers: { 'Content-Type': 'text/plain' } });
+    expect(res.status).toBe(400);
+  });
+
+  it('ADMIN no archiva ni restaura proyectos por PATCH', async () => {
+    const url = `/api/workspaces/${ID.wsA}/projects/${ID.projA}`;
+    expect((await api('PATCH', url, { user: USERS.adminA, body: { is_active: false } })).status).toBe(403);
+    expect((await api('PATCH', url, { user: USERS.adminA, body: { name: 'Renombrado' } })).status).toBe(200);
+  });
+
+  it('dos workspaces con el mismo nombre no chocan por el slug', async () => {
+    const a = await api('POST', '/api/workspaces', { user: USERS.ownerA, body: { name: 'Equipo Ágil' } });
+    const b = await api('POST', '/api/workspaces', { user: USERS.adminB, body: { name: 'Equipo Ágil' } });
+    expect([a.status, b.status]).toEqual([201, 201]);
+    const slugA = (a.body.workspace as { slug: string }).slug;
+    expect(slugA).toMatch(/^equipo-agil-[0-9a-f]{8}$/);
+    expect(slugA).not.toBe((b.body.workspace as { slug: string }).slug);
+  });
+
+  it('un workspace desactivado deja de ser accesible', async () => {
+    fakeDb.tables.workspace.find((w) => w.id === ID.wsA)!.is_active = false;
+    expect((await api('GET', `/api/workspaces/${ID.wsA}/projects`, { user: USERS.ownerA })).status).toBe(403);
+  });
+
+  it('las notificaciones de un workspace que el usuario dejó no se muestran', async () => {
+    fakeDb.tables.notification = [
+      { id: '70000000-0000-4000-8000-000000000011', user_id: USERS.formerA, type: 'comment', content: 'título secreto', is_read: false, issue_id: ID.issueA1, createdAt: new Date() },
+      { id: '70000000-0000-4000-8000-000000000012', user_id: USERS.formerA, type: 'system', content: 'general', is_read: false, issue_id: null, createdAt: new Date() },
+    ];
+    const res = await api('GET', '/api/notifications', { user: USERS.formerA });
+    expect((res.body.notifications as { content: string }[]).map((n) => n.content)).toEqual(['general']);
+    expect(res.body.unread).toBe(1);
+  });
+});
+
+describe('Rate limiting', () => {
+  it('responde 429 con Retry-After al superar el límite, por sesión', async () => {
+    const tiny = { max: 2, windowMs: 60_000 };
+    const limited = createApp([ALLOWED_ORIGIN], { reads: tiny, writes: { max: 1, windowMs: 60_000 }, memberInvites: tiny }).listen(0, '127.0.0.1');
+    await once(limited, 'listening');
+    try {
+      const url = `http://127.0.0.1:${(limited.address() as AddressInfo).port}/api/workspaces`;
+      const get = (user: string) => fetch(url, { headers: { Authorization: `Bearer ${tokenFor(user)}` } });
+      expect((await get(USERS.ownerA)).status).toBe(200);
+      expect((await get(USERS.ownerA)).status).toBe(200);
+      const blocked = await get(USERS.ownerA);
+      expect(blocked.status).toBe(429);
+      expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
+      // Otra sesión no comparte el contador
+      expect((await get(USERS.adminA)).status).toBe(200);
+      // Escrituras con su propio límite
+      const post = () => fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${tokenFor(USERS.memberA)}`, 'Content-Type': 'application/json' }, body: '{"name":"W"}' });
+      expect((await post()).status).toBe(201);
+      expect((await post()).status).toBe(429);
+    } finally {
+      limited.close();
+      await once(limited, 'close');
+    }
+  });
+});
+
+describe('sendError', () => {
+  const fakeRes = () => {
+    const r = { code: 0, body: undefined as unknown, status(c: number) { r.code = c; return r; }, json(b: unknown) { r.body = b; return r; } };
+    return r;
+  };
+  it.each([
+    [{ code: 'P2000' }, 400], [{ name: 'PrismaClientValidationError' }, 400], [{ code: 'P2002' }, 409],
+    [{ code: 'P2003' }, 409], [{ code: 'P2025' }, 404], [new Error('boom'), 500],
+  ])('%o → %i', (err, status) => {
+    const res = fakeRes();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    sendError(res as unknown as Parameters<typeof sendError>[0], err);
+    expect(res.code).toBe(status);
   });
 });
 
