@@ -1,9 +1,6 @@
 'use client';
 
-/**
- * Componentes visuales base de JiraKlone (clases tf-* de app/globals.css).
- * Los componentes de components/ui/* dependían de Tailwind, que no está instalado.
- */
+/** Componentes visuales base de JiraKlone (clases tf-* de app/globals.css). */
 import { CSSProperties, ReactNode, RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { isMissingOrForbidden, Label, PersonRef, personName, Priority, PRIORITY_LABEL } from '../lib/api';
