@@ -290,9 +290,10 @@ a.tf-list-row:hover { background: var(--surface-2); }
 
 /* ---------- Modal y panel lateral ---------- */
 .tf-modal-bg { position: fixed; inset: 0; background: rgba(16, 24, 40, .45); display: flex; align-items: center; justify-content: center; z-index: 80; padding: 16px; animation: tf-fade .15s ease; }
-.tf-modal { background: var(--surface); border-radius: 14px; width: min(480px, 100%); box-shadow: var(--shadow-lg); }
+/* Modales más altos que la pantalla: el cuerpo scrollea y el pie (Cerrar) queda siempre visible. */
+.tf-modal { background: var(--surface); border-radius: 14px; width: min(480px, 100%); box-shadow: var(--shadow-lg); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; }
 .tf-modal-head { padding: 18px 20px 4px; }
-.tf-modal-body { padding: 12px 20px; display: grid; gap: 14px; }
+.tf-modal-body { padding: 12px 20px; display: grid; gap: 14px; overflow-y: auto; min-height: 0; }
 .tf-modal-foot { padding: 12px 20px 18px; display: flex; justify-content: flex-end; gap: 8px; }
 @keyframes tf-fade { from { opacity: 0; } to { opacity: 1; } }
 

@@ -19,7 +19,7 @@ const LABEL_COLORS = [
 /** Roles que cada rol puede asignar (mismo contrato que routes/members.ts). */
 const ASSIGNABLE: Record<string, string[]> = { OWNER: ['ADMIN', 'MEMBER', 'GUEST'], ADMIN: ['MEMBER', 'GUEST'] };
 
-type Action = 'member' | 'label' | 'role' | 'remove' | 'delete-label';
+type Action = 'member' | 'label' | 'role' | 'remove' | 'delete-label' | 'leave';
 
 /** Miembros (GET/POST/PATCH/DELETE .../members) y labels (GET/POST/DELETE .../labels) del workspace. */
 export default function SettingsPage() {
@@ -229,6 +229,19 @@ export default function SettingsPage() {
                               }
                             }}>
                             <Icon name="trash" />
+                          </button>
+                        )}
+                        {isMe && m.role !== 'OWNER' && (
+                          <button className="tf-btn tf-btn-ghost tf-btn-sm" disabled={!!busy}
+                            onClick={async () => {
+                              if (await confirm({ title: 'Salir del workspace', message: 'Perdés el acceso a todos sus proyectos. Para volver, un propietario o admin tiene que agregarte de nuevo.', confirmLabel: 'Salir' })) {
+                                void run('leave', async () => {
+                                  await apiFetch(`${base}/members/${m.user_id}`, { method: 'DELETE' });
+                                  window.location.assign('/dashboard');
+                                }, { ok: 'Saliste del workspace.', focus: 'members-title' });
+                              }
+                            }}>
+                            Salir del workspace
                           </button>
                         )}
                       </td>

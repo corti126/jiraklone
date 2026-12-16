@@ -70,6 +70,9 @@ const BY_ERROR: Record<string, string> = {
   'Invalid token': 'Tu sesión expiró. Volvé a iniciar sesión.',
   'No authentication token': 'Tu sesión expiró. Volvé a iniciar sesión.',
   'Too many requests': 'Hiciste demasiadas acciones seguidas.',
+  'Authentication temporarily unavailable': 'No se pudo verificar tu sesión en este momento. Probá de nuevo en unos segundos.',
+  'Issue archived': 'El issue está archivado: restauralo antes de editarlo.',
+  'Project archived': 'El proyecto está archivado: restauralo antes de editarlo.',
 };
 
 const BY_STATUS: Record<number, string> = {

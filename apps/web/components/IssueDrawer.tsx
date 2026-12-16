@@ -64,7 +64,9 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
   const memberOf = (id?: string | null) => members.find((m) => m.user_id === id)?.profile ?? null;
   const statusName = (id: string) => statuses.find((s) => s.id === id)?.name;
 
-  useEffect(() => { setTitle(issue.title); setDescription(issue.description ?? ''); }, [issue.id, issue.title, issue.description]);
+  // Un efecto por campo: guardar el título no debe pisar una descripción que se está escribiendo.
+  useEffect(() => { setTitle(issue.title); }, [issue.id, issue.title]);
+  useEffect(() => { setDescription(issue.description ?? ''); }, [issue.id, issue.description]);
   useEffect(() => () => clearTimeout(savedTimer.current), []);
 
   // Cada carga lleva el id del issue: si el panel ya muestra otro, la respuesta se descarta.
@@ -92,11 +94,11 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
       if (e.target instanceof Element && e.target.closest('.tf-modal')) return; // Escape cierra solo la confirmación
-      onClose();
+      void requestCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
 
   /** Corre una operación bloqueando el resto: true si salió bien, false si falló (el error queda visible), null si había otra en curso. */
   async function run(what: string, fn: () => Promise<void>, ok?: string): Promise<boolean | null> {
@@ -192,6 +194,17 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
 
   const selectedLabels = labels.filter((l) => issueLabelIds.includes(l.id));
   const descDirty = description !== (issue.description ?? '');
+  // Cerrar con cambios sin guardar (descripción o comentario) pide confirmación en vez de perderlos.
+  async function requestClose() {
+    if ((descDirty || draft.trim()) && !(await confirm({
+      title: 'Descartar cambios',
+      message: 'Hay una descripción o un comentario sin guardar. Si cerrás el panel se pierden.',
+      confirmLabel: 'Descartar y cerrar',
+    }))) return;
+    onClose();
+  }
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
   const locked = busy !== null;
   const idp = `issue-${issue.id}`;
 
@@ -200,7 +213,7 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
   return (
     <>
       {confirmDialog}
-      <div className="tf-drawer-bg" onClick={onClose} aria-hidden="true" />
+      <div className="tf-drawer-bg" onClick={() => void requestClose()} aria-hidden="true" />
       <aside ref={panelRef} tabIndex={-1} className="tf-drawer" role="dialog" aria-modal="true" aria-label={`Issue ${issueKey}`} aria-busy={locked}>
         <div className="tf-drawer-head">
           <span className="tf-key" style={{ fontSize: 13 }}>{issueKey}</span>
@@ -210,7 +223,7 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
           </span>
           <span style={{ flex: 1 }} />
           {role === 'OWNER' && <button type="button" className="tf-btn tf-btn-danger tf-btn-sm" disabled={locked} onClick={archive}><Icon name="trash" size={14} />Archivar</button>}
-          <button type="button" className="tf-icon-btn" aria-label="Cerrar" onClick={onClose}><Icon name="x" size={18} /></button>
+          <button type="button" className="tf-icon-btn" aria-label="Cerrar" onClick={() => void requestClose()}><Icon name="x" size={18} /></button>
         </div>
 
         <div className="tf-drawer-content">

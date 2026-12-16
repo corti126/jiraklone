@@ -1,9 +1,10 @@
 'use client';
 
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { FormEvent, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from '../../../../../components/AppShell';
 import { IssueDrawer } from '../../../../../components/IssueDrawer';
+import { ProjectSettings } from '../../../../../components/ProjectSettings';
 import { Avatar, Empty, ErrorAlert, Icon, LabelChip, LoadFailure, PriorityTag, Skeleton } from '../../../../../components/tf';
 import { useAuthContext } from '../../../../../hooks/AuthContext';
 import {
@@ -62,6 +63,7 @@ function BoardPage() {
   const [prio, setPrio] = useState('');
   const [labelFilter, setLabelFilter] = useState('');
   const [mine, setMine] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => { const t = setTimeout(() => setDebounced(search.trim()), 250); return () => clearTimeout(t); }, [search]);
 
@@ -99,12 +101,20 @@ function BoardPage() {
     }
   }, [base, workspaceId, projectId]);
 
+  // Solo la última consulta aplica: con filtros rápidos una respuesta vieja puede llegar después.
+  const issuesReq = useRef(0);
+  const issuesLoaded = useRef(false);
   const loadIssues = useCallback(async () => {
+    const req = ++issuesReq.current;
     try {
       const r = await apiFetch<{ issues: Issue[] }>(`${base}/issues?${issuesQuery}`);
+      if (req !== issuesReq.current) return;
+      issuesLoaded.current = true;
       setIssues(r.issues);
     } catch (e) {
-      setLoadError(e);
+      if (req !== issuesReq.current) return;
+      // Con el tablero ya cargado, un fallo al filtrar se avisa sin reemplazar todo el tablero.
+      if (issuesLoaded.current) setError((e as Error).message); else setLoadError(e);
     }
   }, [base, issuesQuery]);
 
@@ -144,12 +154,17 @@ function BoardPage() {
     }
   }
 
+  // Saltea las columnas que ya existan y recarga siempre: un fallo a mitad de camino no deja la UI desfasada.
   const createDefaultColumns = () =>
     run(async () => {
-      for (const [position, c] of DEFAULT_COLUMNS.entries()) {
-        await apiFetch(`${base}/statuses`, { method: 'POST', body: { name: c.name, color: c.color, position } });
+      try {
+        for (const [position, c] of DEFAULT_COLUMNS.entries()) {
+          if (statuses.some((s) => s.name === c.name)) continue;
+          await apiFetch(`${base}/statuses`, { method: 'POST', body: { name: c.name, color: c.color, position } });
+        }
+      } finally {
+        await loadMeta();
       }
-      await loadMeta();
     });
 
   const submitQuickAdd = (e: FormEvent) => {
@@ -229,9 +244,14 @@ function BoardPage() {
           </div>
           {project?.description && <p>{project.description}</p>}
         </div>
-        {editable && statuses.length > 0 && (
-          <button className="tf-btn" onClick={() => setQuickAdd({ col: statuses[0].id, title: '', priority: 'medium' })}><Icon name="plus" />Nuevo issue</button>
-        )}
+        <div style={{ display: 'flex', gap: 8 }}>
+          {canManage(role) && project && (
+            <button className="tf-btn tf-btn-ghost" onClick={() => setSettingsOpen(true)}>Ajustes del proyecto</button>
+          )}
+          {editable && statuses.length > 0 && (
+            <button className="tf-btn" onClick={() => setQuickAdd({ col: statuses[0].id, title: '', priority: 'medium' })}><Icon name="plus" />Nuevo issue</button>
+          )}
+        </div>
       </div>
 
       <div className="tf-toolbar">
@@ -375,6 +395,18 @@ function BoardPage() {
             );
           })}
         </div>
+      )}
+
+      {settingsOpen && project && (
+        <ProjectSettings
+          base={base}
+          project={project}
+          statuses={statuses}
+          role={role}
+          onClose={() => setSettingsOpen(false)}
+          onChanged={() => { void loadMeta(); void loadIssues(); }}
+          onArchived={() => router.push(`/w/${workspaceId}`)}
+        />
       )}
 
       {openIssueObj && project && (
