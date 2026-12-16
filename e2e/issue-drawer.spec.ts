@@ -1,4 +1,5 @@
 import { expect, Page, Route, test } from '@playwright/test';
+import { useFakeSession } from './mock-session';
 
 /**
  * Panel de detalle de issues con la API simulada (page.route): no inicia sesión ni toca datos reales.
@@ -14,16 +15,6 @@ const now = new Date().toISOString();
 
 test.skip(!(process.env.E2E_BASE_URL?.trim() || 'http://localhost:3000').startsWith('http://localhost'), 'API simulada solo en local');
 
-function fakeSession() {
-  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
-  const exp = Math.floor(Date.now() / 1000) + 3600 * 24;
-  const access_token = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: ME.id, email: ME.email, exp, aud: 'authenticated' })}.firma`;
-  return {
-    access_token, refresh_token: 'refresh-falso', token_type: 'bearer', expires_in: 86400, expires_at: exp,
-    user: { id: ME.id, email: ME.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: now },
-  };
-}
-
 interface MockState { comments: { id: string; content: string; createdAt: string; is_edited: boolean; author: typeof ME }[]; issue: Record<string, unknown> }
 
 async function mockApi(page: Page, opts: { delayComment?: number; failTitle?: boolean; failMove?: boolean } = {}) {
@@ -32,14 +23,7 @@ async function mockApi(page: Page, opts: { delayComment?: number; failTitle?: bo
     issue: { id: I1, issue_number: 1, title: 'Issue simulado', description: 'Descripción inicial', status_id: S1, assignee_id: null, priority: 'medium', is_active: true, createdAt: now, updatedAt: now, resolved_at: null },
   };
   const calls = { postComment: 0, patch: 0 };
-  // Nada sale hacia Supabase: la sesión se resuelve desde localStorage.
-  await page.route(/supabase\.(co|in)/, (r) => r.abort());
-  await page.addInitScript((session) => {
-    const get = Storage.prototype.getItem;
-    Storage.prototype.getItem = function (key: string) {
-      return /^sb-.*-auth-token$/.test(key) ? JSON.stringify(session) : get.call(this, key);
-    };
-  }, fakeSession());
+  await useFakeSession(page, ME);
 
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route('http://localhost:5000/api/**', async (route) => {
