@@ -261,7 +261,8 @@ export function AuthFrame({ children, title }: { children: ReactNode; title: str
             <li>Comentarios, labels, historial y notificaciones</li>
           </ul>
         </div>
-        <span style={{ color: 'var(--sidebar-muted)', fontSize: 12 }}>Next.js · Express · Prisma · Supabase</span>
+        {/* --sidebar-muted cae a ~3.7:1 sobre el degradé violeta */}
+        <span style={{ color: 'var(--sidebar-text)', fontSize: 12 }}>Next.js · Express · Prisma · Supabase</span>
       </div>
       <main className="tf-auth-form"><div className="tf-auth-box"><div className="tf-logo tf-auth-mobile-logo" style={{ padding: 0, color: 'var(--text)' }}><span className="tf-logo-mark">J</span>JiraKlone</div>{children}</div></main>
     </div>
