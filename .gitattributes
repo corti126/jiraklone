@@ -3,3 +3,4 @@
 packages/db/migrations/** text eol=lf
 packages/db/schema-snapshots/** text eol=lf
 packages/db/schema.prisma text eol=lf
+*.sh text eol=lf
