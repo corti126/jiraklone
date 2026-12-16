@@ -85,7 +85,7 @@ Mantener la identidad actual y corregirla. No se rediseña.
 | 2 | IssueDrawer: sin doble envío, "Guardado", revertir título, tabs ARIA, solo lectura legible, anuncios `aria-live` | **Hecha** |
 | 3 | Kanban: botón "Mover a…" (teclado y táctil), errores por movimiento, `busy` por operación, aviso de 100 issues, columnas con zoom y en móvil, tarjeta con nombre accesible completo | **Hecha**, salvo columnas con zoom y nombre accesible completo de la tarjeta (ver §6) |
 | 4 | Formularios: errores por campo en los modales de workspace y proyecto, validación de la clave en cliente, confirmaciones con `Modal` en vez de `confirm()` | **Hecha** dentro de la entrega 3, salvo los formularios de Miembros y labels (ver §6) |
-| 5 | Limpieza: borrar código legado sin uso, pasar los estilos inline repetidos a clases, objetivos táctiles, verificación final a 375/390/768/1366/1920 | Pendiente |
+| 5 | Limpieza: borrar código legado sin uso, pasar los estilos inline repetidos a clases, objetivos táctiles, verificación final a 375/390/768/1366/1920 | **Hecha en parte** (ver `docs/FASE-3-SPRINT-3-ENTREGA-5.md`): código legado borrado, contraste WCAG 2.2 AA medido y corregido, formularios de Miembros y labels. Quedan los estilos inline, los objetivos táctiles y la verificación en todos los anchos |
 
 ## 4. Entrega 1 — detalle
 

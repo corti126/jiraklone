@@ -6,7 +6,7 @@ Cada uno indica si cambia un contrato y quién decide.
 
 | # | Pendiente | Evidencia | ¿Cambia contrato? | Decide |
 |---|---|---|---|---|
-| 1 | `WorkspaceContext` tipa los roles en minúsculas, pero la API (y el CHECK de la base) usa mayúsculas | `apps/web/hooks/WorkspaceContext.tsx:20` (`'owner' \| 'admin' \| 'member' \| 'guest'`) | No (corrige el frontend al contrato real) | Corrección directa |
+| 1 | ~~`WorkspaceContext` tipa los roles en minúsculas~~ **Resuelto:** el archivo no tenía uso y se borró (Fase 3, entrega 5) | — | — | — |
 | 2 | `return res.status(201)` duplicado: el segundo es código muerto | `apps/api/src/routes/issues.ts:277` y `:282` | No | Corrección directa |
 | 3 | `docs/sistema/schema-changes.md` y `ANALISIS_SCHEMA_COMPARATIVO.md` describen schemas que ya no existen | Ambos archivos; el schema canónico es `packages/db/schema.prisma` | No | Archivar en `docs/archivo/` |
 | 4 | ~~Borrar un status en uso responde 500~~ **Resuelto:** 409 por conteo previo y, ante una carrera, P2003 → 409 vía `lib/http.ts` (Fase 3, sprint 1) | `apps/api/src/routes/statuses.ts` | — | — |
