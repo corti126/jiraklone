@@ -1,0 +1,2 @@
+# Los tests usan vitest, que no es dependencia de apps/web: no se suben al build de Vercel.
+*.test.ts
