@@ -269,6 +269,27 @@ router.post(
       }
 
       try {
+        // Ex miembro (soft delete): se reactiva la fila; un create chocaría con el unique (workspace_id, user_id).
+        if (existingMembership) {
+          const membership = await prisma.workspaceMember.update({
+            where: { id: existingMembership.id },
+            data: { is_active: true, role: targetRole as WorkspaceRole, invited_by: requesterUserId ?? null, joined_at: new Date() },
+            include: { profile: { select: { id: true, email: true, full_name: true, avatar_url: true } } },
+          });
+          return res.status(201).json({
+            member: {
+              id: membership.id,
+              user_id: membership.user_id,
+              workspace_id: membership.workspace_id,
+              role: membership.role,
+              is_active: membership.is_active,
+              joined_at: membership.joined_at,
+              invited_by: membership.invited_by,
+              profile: (membership as any).profile,
+            },
+          });
+        }
+
         const createData: any = {
           id: randomUUID(),
           workspace: { connect: { id: workspaceId } },
@@ -564,7 +585,9 @@ router.delete(
       const requesterRoleTyped = requesterRole as WorkspaceRole;
       const modifiable = MODIFIABLE_ROLES[requesterRoleTyped];
 
-      if (!modifiable || modifiable.length === 0) {
+      // Cualquiera puede salir del workspace (quitarse a sí mismo); quitar a otros depende del rol.
+      const leaving = targetUserId === requesterUserId;
+      if (!leaving && (!modifiable || modifiable.length === 0)) {
         return res.status(403).json({
           error: 'Insufficient permissions',
           detail: `${requesterRoleTyped} cannot remove members`,
@@ -607,8 +630,8 @@ router.delete(
             }
           }
 
-          // 5. ADMIN no puede eliminar ADMIN ni OWNER
-          if (requesterRoleTyped !== 'OWNER') {
+          // 5. ADMIN no puede eliminar ADMIN ni OWNER (salvo a sí mismo)
+          if (requesterRoleTyped !== 'OWNER' && !leaving) {
             if (targetMembership.role === 'OWNER' || targetMembership.role === 'ADMIN') {
               throw new Error('CANNOT_MODIFY_OWNER_OR_ADMIN');
             }

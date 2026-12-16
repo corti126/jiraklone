@@ -34,6 +34,10 @@ const ALGORITHMS: Array<'ES256'> = ['ES256'];
 // Un project ref de Supabase es alfanumérico en minúsculas; se valida para no
 // construir URLs de issuer/JWKS arbitrarias a partir de la configuración.
 const PROJECT_REF_PATTERN = /^[a-z0-9]+$/;
+// Los kid de Supabase son UUID; se acota el formato para no consultar JWKS con basura.
+const KID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+
 
 interface SupabaseAuthConfig {
   issuer: string;
@@ -147,16 +151,22 @@ export async function authMiddleware(
     }
     const { issuer, jwksClient } = authConfig;
 
+    // jsonwebtoken envuelve los errores del callback de clave: se marca aparte si el JWKS no respondió.
+    let jwksUnavailable = false;
     const payload = await new Promise<JWTPayload>((resolve, reject) => {
       verify(
         token,
         (header: any, callback: (err: Error | null, key?: string) => void) => {
           const kid = header.kid;
-          if (!kid) {
-            return callback(new Error('Token sin kid en el encabezado'), undefined);
+          if (typeof kid !== 'string' || !KID_PATTERN.test(kid)) {
+            return callback(new Error('Token sin kid válido en el encabezado'), undefined);
           }
 
           jwksClient.getSigningKey(kid, (err, key) => {
+            if (err && err.name !== 'SigningKeyNotFoundError') {
+              jwksUnavailable = true;
+              return callback(new Error(`JWKS no disponible: ${err.name}`), undefined);
+            }
             if (err || !key) {
               return callback(
                 new Error(`No se encontró clave pública para kid: ${kid}`),
@@ -174,7 +184,7 @@ export async function authMiddleware(
         },
         (err, decoded) => {
           if (err) {
-            reject(err);
+            reject(jwksUnavailable ? Object.assign(err, { jwksUnavailable: true }) : err);
           } else if (!decoded) {
             reject(new Error('Token sin payload válido'));
           } else {
@@ -183,6 +193,12 @@ export async function authMiddleware(
         }
       );
     });
+
+    // Usuarios anónimos de Supabase: la app exige una cuenta con email.
+    if (payload.is_anonymous === true) {
+      res.status(401).json({ error: 'Invalid token', detail: 'Anonymous sessions are not allowed' });
+      return;
+    }
 
     // El sub es el identificador canónico del usuario en Supabase Auth
     req.userId = payload.sub;
@@ -200,6 +216,12 @@ export async function authMiddleware(
     next();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    // 503 y no 401: el frontend cierra la sesión ante un 401, y una caída del JWKS no debe desloguear a todos.
+    if ((error as { jwksUnavailable?: boolean })?.jwksUnavailable) {
+      console.error('[auth]', message);
+      res.status(503).json({ error: 'Authentication temporarily unavailable', detail: 'Try again in a moment' });
+      return;
+    }
     res.status(401).json({
       error: 'Invalid token',
       detail: 'Token expired or invalid - re-authenticate',

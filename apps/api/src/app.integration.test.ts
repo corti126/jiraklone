@@ -736,11 +736,48 @@ describe('Statuses - aislamiento entre workspaces (IDOR)', () => {
     expect(res.status).toBe(409);
     expect(statusRow(ID.statusA)).toBeDefined();
   });
+
+  it('DELETE de un status con solo issues archivados → 200 y el archivado queda sin status', async () => {
+    const archived = fakeDb.tables.issue.find((i) => i.id === ID.issueA1)!;
+    Object.assign(archived, { status_id: ID.statusA, is_active: false });
+    const res = await api('DELETE', `/api/workspaces/${ID.wsA}/projects/${ID.projA}/statuses/${ID.statusA}`, { user: USERS.adminA });
+    expect(res.status).toBe(200);
+    expect(statusRow(ID.statusA)).toBeUndefined();
+    expect(archived.status_id).toBeNull();
+  });
 });
 
 // ==========================================
 // 6. Issues: referencias entre proyectos
 // ==========================================
+
+describe('Archivados: solo admiten restaurarse', () => {
+  const issueUrl = `/api/workspaces/${ID.wsA}/projects/${ID.projA}/issues/${ID.issueA1}`;
+  const projUrl = `/api/workspaces/${ID.wsA}/projects/${ID.projA}`;
+
+  it('PATCH de campos en un issue archivado → 409 y no se guarda', async () => {
+    issueRow(ID.issueA1)!.is_active = false;
+    const res = await api('PATCH', issueUrl, { user: USERS.memberA, body: { title: 'cambiado' } });
+    expect(res.status).toBe(409);
+    expect(issueRow(ID.issueA1)?.title).toBe('A1');
+  });
+
+  it('restaurar un issue archivado (OWNER, solo is_active) → 200', async () => {
+    issueRow(ID.issueA1)!.is_active = false;
+    const res = await api('PATCH', issueUrl, { user: USERS.ownerA, body: { is_active: true } });
+    expect(res.status).toBe(200);
+    expect(issueRow(ID.issueA1)?.is_active).toBe(true);
+  });
+
+  it('proyecto archivado: editar → 409; restaurar limpia archived_at', async () => {
+    const proj = fakeDb.tables.project.find((p) => p.id === ID.projA)!;
+    Object.assign(proj, { is_active: false, archived_at: new Date() });
+    expect((await api('PATCH', projUrl, { user: USERS.ownerA, body: { name: 'Otro' } })).status).toBe(409);
+    const res = await api('PATCH', projUrl, { user: USERS.ownerA, body: { is_active: true } });
+    expect(res.status).toBe(200);
+    expect(proj).toMatchObject({ is_active: true, archived_at: null, name: 'A' });
+  });
+});
 
 describe('Issues - PATCH de parent_issue_id / epic_id', () => {
   const issueUrl = `/api/workspaces/${ID.wsA}/projects/${ID.projA}/issues/${ID.issueA1}`;
@@ -881,10 +918,11 @@ describe('Members - POST (agregar miembro)', () => {
     expect(memberRow(ID.wsA, USERS.memberA)?.role).toBe('MEMBER');
   });
 
-  it('COMPORTAMIENTO ACTUAL (defecto conocido): reincorporar a un miembro desactivado → 409 y sigue inactivo', async () => {
-    const res = await add(USERS.ownerA, { user_id: USERS.formerA, role: 'MEMBER' });
-    expect(res.status).toBe(409);
-    expect(memberRow(ID.wsA, USERS.formerA)?.is_active).toBe(false);
+  it('reincorporar a un miembro desactivado → 201 y se reactiva la misma fila con el rol pedido', async () => {
+    const res = await add(USERS.ownerA, { user_id: USERS.formerA, role: 'GUEST' });
+    expect(res.status).toBe(201);
+    expect(memberRow(ID.wsA, USERS.formerA)).toMatchObject({ is_active: true, role: 'GUEST', invited_by: USERS.ownerA });
+    expect(fakeDb.tables.workspaceMember.filter((m) => m.workspace_id === ID.wsA && m.user_id === USERS.formerA)).toHaveLength(1);
   });
 });
 
@@ -981,11 +1019,9 @@ describe('Members - DELETE (desactivar miembro)', () => {
     expect(memberRow(ID.wsA, USERS.guestA)?.is_active).toBe(false);
   });
 
-  it('ADMIN no puede desactivar al OWNER ni a sí mismo → 403', async () => {
+  it('ADMIN no puede desactivar al OWNER → 403 (salir él mismo sí puede, ver abajo)', async () => {
     expect((await remove(USERS.adminA, USERS.ownerA)).status).toBe(403);
-    expect((await remove(USERS.adminA, USERS.adminA)).status).toBe(403);
     expect(memberRow(ID.wsA, USERS.ownerA)?.is_active).toBe(true);
-    expect(memberRow(ID.wsA, USERS.adminA)?.is_active).toBe(true);
   });
 
   it('el único OWNER no puede desactivarse → 403', async () => {
@@ -995,10 +1031,17 @@ describe('Members - DELETE (desactivar miembro)', () => {
     expect(memberRow(ID.wsA, USERS.ownerA)?.is_active).toBe(true);
   });
 
-  it('COMPORTAMIENTO ACTUAL: MEMBER y GUEST no pueden salir del workspace por sí mismos → 403', async () => {
-    expect((await remove(USERS.memberA, USERS.memberA)).status).toBe(403);
-    expect((await remove(USERS.guestA, USERS.guestA)).status).toBe(403);
-    expect(memberRow(ID.wsA, USERS.memberA)?.is_active).toBe(true);
+  it('MEMBER, GUEST y ADMIN pueden salir del workspace por sí mismos', async () => {
+    expect((await remove(USERS.memberA, USERS.memberA)).status).toBe(200);
+    expect((await remove(USERS.guestA, USERS.guestA)).status).toBe(200);
+    expect((await remove(USERS.adminA, USERS.adminA)).status).toBe(200);
+    expect(memberRow(ID.wsA, USERS.memberA)?.is_active).toBe(false);
+    expect(memberRow(ID.wsA, USERS.adminA)?.is_active).toBe(false);
+  });
+
+  it('salir no habilita quitar a otros: un MEMBER sigue sin poder quitar a un GUEST → 403', async () => {
+    expect((await remove(USERS.memberA, USERS.guestA)).status).toBe(403);
+    expect(memberRow(ID.wsA, USERS.guestA)?.is_active).toBe(true);
   });
 
   it('objetivo inexistente, ya inactivo o de otro workspace → 404 sin cambios', async () => {
@@ -1407,6 +1450,25 @@ describe('Rate limiting', () => {
       const post = () => fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${tokenFor(USERS.memberA)}`, 'Content-Type': 'application/json' }, body: '{"name":"W"}' });
       expect((await post()).status).toBe(201);
       expect((await post()).status).toBe(429);
+    } finally {
+      limited.close();
+      await once(limited, 'close');
+    }
+  });
+
+  it('el límite de altas por email también aplica si la ruta llega en mayúsculas', async () => {
+    const big = { max: 100, windowMs: 60_000 };
+    const limited = createApp([ALLOWED_ORIGIN], { reads: big, writes: big, memberInvites: { max: 1, windowMs: 60_000 } }).listen(0, '127.0.0.1');
+    await once(limited, 'listening');
+    try {
+      const base = `http://127.0.0.1:${(limited.address() as AddressInfo).port}/api/workspaces/${ID.wsA}`;
+      const post = (path: string) => fetch(`${base}/${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenFor(USERS.ownerA)}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'nadie@example.com', role: 'MEMBER' }),
+      });
+      expect((await post('members')).status).not.toBe(429);
+      expect((await post('MEMBERS')).status).toBe(429);
     } finally {
       limited.close();
       await once(limited, 'close');

@@ -80,7 +80,8 @@ export function createApp(
   const readLimit = rateLimit(limits.reads.max, limits.reads.windowMs);
   const writeLimit = rateLimit(limits.writes.max, limits.writes.windowMs);
   const inviteLimit = rateLimit(limits.memberInvites.max, limits.memberInvites.windowMs);
-  const MEMBER_ADD = /^\/api\/workspaces\/[^/]+\/members\/?(\?|$)/;
+  // Flag i: Express enruta sin distinguir mayúsculas, /MEMBERS llega al mismo handler.
+  const MEMBER_ADD = /^\/api\/workspaces\/[^/]+\/members\/?(\?|$)/i;
   app.locals.sessionLimit = ((req, res, next) => {
     const base = req.method === 'GET' || req.method === 'HEAD' ? readLimit : writeLimit;
     if (req.method === 'POST' && MEMBER_ADD.test(req.originalUrl)) {

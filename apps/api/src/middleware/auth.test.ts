@@ -307,3 +307,41 @@ describe('resolveSupabaseIssuer', () => {
     expect(resolveSupabaseIssuer({ SUPABASE_LOCAL_AUTH_URL: 'no-es-url' })).toBeNull();
   });
 });
+
+describe('authMiddleware - JWKS caído, kid inválido y sesiones anónimas', () => {
+  it('JWKS no disponible (red o límite) → 503, no 401: no debe cerrar la sesión del usuario', async () => {
+    const jwksError = Object.assign(new Error('rate limited'), { name: 'JwksRateLimitError' });
+    mockGetSigningKey.mockImplementationOnce((_kid, cb) => cb(jwksError, undefined as never));
+    const res = makeMockRes();
+    const next = makeMockNext();
+    await authMiddleware(makeMockReq(makeToken()), res, next);
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('kid desconocido (SigningKeyNotFoundError) → 401', async () => {
+    const notFound = Object.assign(new Error('no key'), { name: 'SigningKeyNotFoundError' });
+    mockGetSigningKey.mockImplementationOnce((_kid, cb) => cb(notFound, undefined as never));
+    const res = makeMockRes();
+    await authMiddleware(makeMockReq(makeToken()), res, makeMockNext());
+    expect(res.status).toHaveBeenCalledWith(401);
+  });
+
+  it('kid con formato inválido → 401 sin consultar JWKS', async () => {
+    mockGetSigningKey.mockClear();
+    const token = sign({ sub: TEST_USER_ID }, privateKeyPem,
+      { algorithm: 'ES256', expiresIn: '1h', issuer: ISSUER, audience: AUDIENCE, keyid: '../x y' });
+    const res = makeMockRes();
+    await authMiddleware(makeMockReq(token), res, makeMockNext());
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(mockGetSigningKey).not.toHaveBeenCalled();
+  });
+
+  it('usuario anónimo de Supabase (is_anonymous) → 401', async () => {
+    const res = makeMockRes();
+    const next = makeMockNext();
+    await authMiddleware(makeMockReq(makeToken({ is_anonymous: true, email: undefined })), res, next);
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(next).not.toHaveBeenCalled();
+  });
+});

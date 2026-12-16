@@ -409,8 +409,9 @@ router.delete(
         });
       }
 
-      // Un status con issues no se puede borrar (FK NO ACTION en issue.status_id).
-      const inUse = await prisma.issue.count({ where: { status_id: statusId } });
+      // Un status con issues activos no se puede borrar. Los archivados no se ven ni se pueden
+      // mover desde la UI: quedan sin status (al restaurarlos aparecen en "Sin estado").
+      const inUse = await prisma.issue.count({ where: { status_id: statusId, is_active: true } });
       if (inUse > 0) {
         return res.status(409).json({
           error: 'Status in use',
@@ -418,9 +419,12 @@ router.delete(
         });
       }
 
-      await prisma.projectStatus.delete({
-        where: { id: statusId },
-      });
+      // Si entre el conteo y el delete se asigna un issue activo, la FK (NO ACTION) aborta la
+      // transacción y sendError responde 409 (P2003).
+      await prisma.$transaction([
+        prisma.issue.updateMany({ where: { status_id: statusId, is_active: false }, data: { status_id: null } }),
+        prisma.projectStatus.delete({ where: { id: statusId } }),
+      ]);
 
       return res.json({
         message: 'Status deleted successfully',

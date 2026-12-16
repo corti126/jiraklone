@@ -666,6 +666,14 @@ router.patch(
         });
       }
 
+      // Un issue archivado solo admite restaurarse (is_active, que arriba ya se limita a OWNER).
+      if (!issue.is_active && Object.keys(req.body).some((k) => k !== 'is_active')) {
+        return res.status(409).json({
+          error: 'Issue archived',
+          detail: 'Restore the issue before editing it',
+        });
+      }
+
       // Validar status_id si se proporciona: debe pertenecer al mismo proyecto
       if (status_id !== undefined && status_id !== null) {
         const status = isUuid(status_id) ? await prisma.projectStatus.findFirst({

@@ -348,6 +348,14 @@ router.patch(
         });
       }
 
+      // Un proyecto archivado solo admite restaurarse.
+      if (!project.is_active && Object.keys(req.body).some((k) => k !== 'is_active' && k !== 'archived_at')) {
+        return res.status(409).json({
+          error: 'Project archived',
+          detail: 'Restore the project before editing it',
+        });
+      }
+
       try {
         const updated = await prisma.project.update({
           where: {
@@ -361,7 +369,10 @@ router.patch(
             icon_url: icon_url !== undefined ? icon_url : undefined,
             settings: settings !== undefined ? settings : undefined,
             is_active: is_active !== undefined ? is_active : undefined,
-            archived_at: archived_at !== undefined ? (archived_at === null ? null : new Date(archived_at)) : undefined,
+            // Restaurar limpia archived_at y archivar lo fija si no vino: is_active y archived_at no quedan contradictorios.
+            archived_at: archived_at !== undefined
+              ? (archived_at === null ? null : new Date(archived_at))
+              : is_active === true ? null : is_active === false ? new Date() : undefined,
           },
           select: {
             id: true,
