@@ -51,7 +51,7 @@ const CAN_CHANGE_STATUS_OR_ASSIGNEE: WorkspaceRole[] = ['OWNER', 'ADMIN'];
 // Roles que pueden eliminar issues
 const CAN_DELETE_ISSUE: WorkspaceRole[] = ['OWNER'];
 
-// Contrato de prioridad (ESQUEMA_DATABASE.md y comentario de schema.prisma).
+// Contrato de prioridad (CHECK en la migración 0001 y comentario de schema.prisma).
 // Debe coincidir con el CHECK issue_priority_check de docs/sql/ANEXO-MIGRACION-0001.sql.
 const ISSUE_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
 

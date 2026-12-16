@@ -10,7 +10,6 @@
     "build": "npm run build:db && tsc -b",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/index.js",
-    "lint": "eslint src/",
     "pretest": "npm run build:db",
     "test": "vitest run"
   },

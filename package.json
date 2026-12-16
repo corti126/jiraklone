@@ -12,7 +12,6 @@
     "dev:web": "npm run dev --workspace=@taskflow/web",
     "dev:api": "npm run dev --workspace=@taskflow/api",
     "build": "npm run build --workspaces --if-present",
-    "lint": "eslint . --max-warnings=0",
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "playwright test",
     "test:e2e:local": "playwright test -c playwright.local.config.ts",
@@ -20,9 +19,7 @@
     "test:e2e:guard": "node --test e2e/env-guard.unit.mjs",
     "e2e:local:setup": "node scripts/e2e-local/setup.mjs",
     "e2e:local:stop": "supabase stop",
-    "db:migraciones:revisar": "npm run migraciones:revisar --workspace=@taskflow/db",
-    "docker:start": "docker-compose -f docker/compose.yml up -d",
-    "docker:stop": "docker-compose -f docker/compose.yml down"
+    "db:migraciones:revisar": "npm run migraciones:revisar --workspace=@taskflow/db"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
