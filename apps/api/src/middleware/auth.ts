@@ -36,7 +36,6 @@ const ALGORITHMS: Array<'ES256'> = ['ES256'];
 const PROJECT_REF_PATTERN = /^[a-z0-9]+$/;
 
 interface SupabaseAuthConfig {
-  projectRef: string;
   issuer: string;
   jwksClient: JwksClient;
 }
@@ -44,20 +43,41 @@ interface SupabaseAuthConfig {
 let cachedAuthConfig: SupabaseAuthConfig | null = null;
 
 /**
- * Configuración de verificación derivada de SUPABASE_PROJECT_REF.
- * Se resuelve en la primera petición (después de que dotenv cargó el entorno)
- * y se cachea; el cliente JWKS cachea las claves públicas y soporta rotación por kid.
- * Devuelve null si la variable falta o es inválida.
+ * Issuer de Supabase Auth: SUPABASE_LOCAL_AUTH_URL (solo Supabase local de E2E, p. ej.
+ * http://127.0.0.1:54321/auth/v1) o, si no está, el derivado de SUPABASE_PROJECT_REF.
+ * El override solo acepta loopback para que nunca pueda desviar la verificación en un
+ * entorno desplegado. Devuelve null si la configuración falta o es inválida.
  */
-export function getSupabaseAuthConfig(): SupabaseAuthConfig | null {
-  const projectRef = process.env.SUPABASE_PROJECT_REF?.trim();
+export function resolveSupabaseIssuer(env: NodeJS.ProcessEnv = process.env): string | null {
+  const localUrl = env.SUPABASE_LOCAL_AUTH_URL?.trim();
+  if (localUrl) {
+    try {
+      const url = new URL(localUrl);
+      const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+      return loopback && url.protocol === 'http:' ? localUrl.replace(/\/+$/, '') : null;
+    } catch {
+      return null;
+    }
+  }
+  const projectRef = env.SUPABASE_PROJECT_REF?.trim();
   if (!projectRef || !PROJECT_REF_PATTERN.test(projectRef)) {
     return null;
   }
-  if (!cachedAuthConfig || cachedAuthConfig.projectRef !== projectRef) {
-    const issuer = `https://${projectRef}.supabase.co/auth/v1`;
+  return `https://${projectRef}.supabase.co/auth/v1`;
+}
+
+/**
+ * Configuración de verificación (issuer + JWKS).
+ * Se resuelve en la primera petición (después de que dotenv cargó el entorno)
+ * y se cachea; el cliente JWKS cachea las claves públicas y soporta rotación por kid.
+ */
+export function getSupabaseAuthConfig(): SupabaseAuthConfig | null {
+  const issuer = resolveSupabaseIssuer();
+  if (!issuer) {
+    return null;
+  }
+  if (!cachedAuthConfig || cachedAuthConfig.issuer !== issuer) {
     cachedAuthConfig = {
-      projectRef,
       issuer,
       jwksClient: new JwksClient({
         jwksUri: `${issuer}/.well-known/jwks.json`,
@@ -118,7 +138,7 @@ export async function authMiddleware(
     const authConfig = getSupabaseAuthConfig();
     if (!authConfig) {
       // Error de configuración del servidor, no del cliente: no se acepta ningún token.
-      console.error('[auth] SUPABASE_PROJECT_REF no está definida o es inválida.');
+      console.error('[auth] SUPABASE_PROJECT_REF (o SUPABASE_LOCAL_AUTH_URL) no está definida o es inválida.');
       res.status(500).json({
         error: 'Authentication not configured',
         detail: 'The server cannot verify tokens',

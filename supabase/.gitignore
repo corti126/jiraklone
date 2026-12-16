@@ -1,0 +1,11 @@
+# Supabase
+.branches
+.temp
+
+# dotenvx
+.env.keys
+.env.local
+.env.*.local
+
+# Clave ES256 local para E2E (la genera scripts/e2e-local/setup.mjs)
+signing_keys.json

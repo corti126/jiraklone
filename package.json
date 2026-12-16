@@ -15,6 +15,9 @@
     "lint": "eslint . --max-warnings=0",
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "playwright test",
+    "test:e2e:local": "playwright test -c playwright.local.config.ts",
+    "e2e:local:setup": "node scripts/e2e-local/setup.mjs",
+    "e2e:local:stop": "supabase stop",
     "db:migrate": "npm run db:migrate --workspace=@taskflow/db",
     "docker:start": "docker-compose -f docker/compose.yml up -d",
     "docker:stop": "docker-compose -f docker/compose.yml down"
@@ -26,6 +29,7 @@
     "@types/react": "^19.1.8",
     "concurrently": "^9.1.2",
     "prisma": "^7.10.1",
+    "supabase": "^3.6.0",
     "typescript": "^5.8.3"
   },
   "engines": {

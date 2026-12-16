@@ -19,7 +19,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { JwksClient } from 'jwks-rsa';
 import { sign } from 'jsonwebtoken';
 import { generateKeyPairSync } from 'crypto';
-import { authMiddleware, permissionMiddleware } from '../middleware/auth';
+import { authMiddleware, permissionMiddleware, resolveSupabaseIssuer } from '../middleware/auth';
 
 // ==========================================
 // Par de claves ES256 de prueba
@@ -288,5 +288,22 @@ describe('GET /api/auth/me - perfil inexistente', () => {
 
     expect(response.status).toBe(404);
     expect(response.body.error).toBe('Profile not found');
+  });
+});
+
+describe('resolveSupabaseIssuer', () => {
+  it('deriva el issuer de SUPABASE_PROJECT_REF', () => {
+    expect(resolveSupabaseIssuer({ SUPABASE_PROJECT_REF: 'abc123' })).toBe('https://abc123.supabase.co/auth/v1');
+  });
+
+  it('SUPABASE_LOCAL_AUTH_URL en loopback tiene prioridad (Supabase local de E2E)', () => {
+    expect(resolveSupabaseIssuer({ SUPABASE_PROJECT_REF: 'abc123', SUPABASE_LOCAL_AUTH_URL: 'http://127.0.0.1:54321/auth/v1/' }))
+      .toBe('http://127.0.0.1:54321/auth/v1');
+  });
+
+  it('rechaza un override que no sea loopback http', () => {
+    expect(resolveSupabaseIssuer({ SUPABASE_LOCAL_AUTH_URL: 'https://evil.example.com/auth/v1' })).toBeNull();
+    expect(resolveSupabaseIssuer({ SUPABASE_LOCAL_AUTH_URL: 'https://127.0.0.1:54321/auth/v1' })).toBeNull();
+    expect(resolveSupabaseIssuer({ SUPABASE_LOCAL_AUTH_URL: 'no-es-url' })).toBeNull();
   });
 });
