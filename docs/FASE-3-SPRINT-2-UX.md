@@ -83,8 +83,8 @@ Mantener la identidad actual y corregirla. No se rediseña.
 |---|---|---|
 | 1 | Errores en español (API y Supabase Auth), sesión expirada, pantallas "no existe o sin acceso" y Reintentar, `not-found`/`error`, accesibilidad del shell (skip link, `aria-current`, menú móvil, notificaciones), títulos de pestaña, tokens de contraste, roles en español, `prefers-reduced-motion` | **Hecha** |
 | 2 | IssueDrawer: sin doble envío, "Guardado", revertir título, tabs ARIA, solo lectura legible, anuncios `aria-live` | **Hecha** |
-| 3 | Kanban: botón "Mover a…" (teclado y táctil), errores por movimiento, `busy` por operación, aviso de 100 issues, columnas con zoom y en móvil, tarjeta con nombre accesible completo | Pendiente |
-| 4 | Formularios: errores por campo en los modales de workspace y proyecto, validación de la clave en cliente, confirmaciones con `Modal` en vez de `confirm()` | Pendiente |
+| 3 | Kanban: botón "Mover a…" (teclado y táctil), errores por movimiento, `busy` por operación, aviso de 100 issues, columnas con zoom y en móvil, tarjeta con nombre accesible completo | **Hecha**, salvo columnas con zoom y nombre accesible completo de la tarjeta (ver §6) |
+| 4 | Formularios: errores por campo en los modales de workspace y proyecto, validación de la clave en cliente, confirmaciones con `Modal` en vez de `confirm()` | **Hecha** dentro de la entrega 3, salvo los formularios de Miembros y labels (ver §6) |
 | 5 | Limpieza: borrar código legado sin uso, pasar los estilos inline repetidos a clases, objetivos táctiles, verificación final a 375/390/768/1366/1920 | Pendiente |
 
 ## 4. Entrega 1 — detalle
@@ -187,3 +187,66 @@ Pendiente (MEDIUM): el retorno de foco busca la tarjeta por `aria-label`, que in
 - Capturas de escritorio y móvil revisadas (`e2e/capturas/8-*` y `9-*`, ignoradas por git).
 
 **Siguiente:** la entrega 3 (Kanban) arranca con el `data-issue-id` pendiente.
+
+## 6. Entrega 3 — Kanban, formularios y confirmaciones
+
+Base: commit `cac0b2b` (entrega 2). La entrega 3 incluye también lo central de la entrega 4 (formularios
+y confirmaciones), porque la auditoría lo marcó como prioridad alta.
+
+**Auditoría previa (solo lectura, verificada en el código antes de tocarlo)**
+
+| Problema | Estado al empezar |
+|---|---|
+| Foco del Kanban por `aria-label` (incluye el título) | Confirmado |
+| Mover tarjetas sin arrastrar (táctil / teclado) | Confirmado: solo HTML5 DnD |
+| Error de un movimiento borrado por el siguiente; `busy` global bloquea el alta rápida | Confirmado |
+| Tope de 100 issues sin aviso | Confirmado |
+| Formularios de workspace y proyecto sin errores por campo; clave validada solo en el servidor | Confirmado. El error de "Nuevo workspace" quedaba detrás del modal |
+| `window.confirm` | Confirmado, 4 usos: archivar issue, borrar comentario, quitar miembro, borrar label |
+| Retorno de foco al cerrar un modal con un campo `autoFocus` | **Defecto nuevo encontrado por la prueba**: el foco no volvía al botón que lo abrió |
+| Código legado (`components/ui/*` salvo `ErrorBoundary`, `components/Layout/*`, `hooks/WorkspaceContext.tsx`, `hooks/useWorkspace.ts`) | Confirmado sin uso. `utils/auth` ya no existe |
+| Contraste: `--text-3` sobre `--surface-2` (~4,47:1) | Confirmado, apenas por debajo de AA |
+
+**Qué cambió**
+- **Foco estable** (`components/tf.tsx`, `useFocusTrap`):
+  - Cada tarjeta tiene `data-issue-id` (id del issue, único y sin texto visible).
+  - El disparador se lee en el primer render. Si es una tarjeta, se guarda su id.
+  - Al cerrar: si la tarjeta original sigue montada recibe el foco; si se volvió a montar (cambió de columna) se busca por id; si ya no existe (archivada, filtrada) el foco va a `#contenido`.
+  - Se quitó la búsqueda por `aria-label`.
+  - Bug corregido: el disparador se leía en el efecto, cuando un hijo con `autoFocus` ya tenía el foco, así que nunca se restauraba. En StrictMode además se pierde el `autoFocus` al correr el efecto dos veces: se recuerda el control enfocado inicialmente.
+  - Diálogos anidados: el panel no le roba el foco a un diálogo que está encima.
+- **Kanban** (`p/[projectId]/page.tsx`):
+  - Selector "Mover SIM-1 a" en cada tarjeta (solo si el rol puede mover y hay más de una columna). Funciona con teclado y en táctil. Al moverse, el foco sigue a la tarjeta en la columna nueva y un `role="status"` anuncia "SIM-1 movido a Done".
+  - `moveIssue` ya no usa el `busy` global: no bloquea el alta rápida ni otros movimientos ni borra el error de otro. Si falla, revierte solo esa tarjeta (y solo si sigue donde la dejó ese movimiento) y el error nombra el issue.
+  - Espacio también abre la tarjeta. El contador de issues es `aria-live="polite"`.
+  - Aviso cuando la lista llega al tope de 100.
+- **Formularios** (`dashboard/page.tsx`, `w/[workspaceId]/page.tsx`):
+  - Validación en cliente con las reglas de la API (`/^[A-Z][A-Z0-9]{0,9}$/` para la clave). Errores por campo con `aria-invalid`, `aria-describedby` y foco al primer error.
+  - Los errores de la API sobre nombre o clave se muestran en su campo; el resto, en un `role="alert"` dentro del modal.
+  - Mientras crea: Cancelar, Escape y clic en el fondo no cierran; `aria-busy` en el formulario.
+  - La clave sugerida ya no empieza con un número.
+- **Confirmaciones** (`useConfirm` en `tf.tsx`): diálogo `alertdialog` con el estilo de la app, en un portal por encima del panel, foco inicial en Cancelar, Escape cierra solo la confirmación. Reemplaza los 4 `window.confirm` (`IssueDrawer.tsx`, `settings/page.tsx`).
+
+**Revisión (`ecc:react-reviewer`)**: sin hallazgos HIGH. Tres MEDIUM corregidos:
+- confirmar archivar o borrar mientras el blur del título guardaba no hacía nada en silencio: ahora avisa;
+- dos movimientos seguidos de la misma tarjeta que fallaban en desorden la dejaban en la columna equivocada;
+- `draggable={false}` en el selector (Firefox no abre un `<select>` dentro de un elemento arrastrable).
+- LOW corregido: un segundo `confirm()` cancela el anterior en vez de dejar la promesa colgada.
+
+**Pruebas nuevas** (`e2e/issue-drawer.spec.ts`, API simulada): foco por id tras cambiar columna y título, foco a `#contenido` si la tarjeta desaparece (con el diálogo de confirmación: foco en Cancelar, Tab, Escape), "Mover a" con foco y anuncio, movimiento fallido que revierte sin bloquear el alta rápida, errores por campo en workspace y proyecto y retorno de foco al cerrar el modal. `flujo-principal.spec.ts` confirma el archivado con el diálogo nuevo en vez de `page.once('dialog')`.
+
+**Verificación**
+- Tests de web 6/6. Tests de la API 169/169. `tsc` de web y API: OK. Build de web y API: OK.
+- `npm run test:e2e` (sin sesión + simulada): 10 passed y 2 skipped (las autenticadas, omitidas a propósito).
+- `npm run test:e2e:local` (Supabase local en Docker): 11 passed y 1 skipped (alta real).
+- `npm run test:e2e:guard`: 10/10. `git diff --check`: sin problemas.
+- No se corrió nada autenticado contra producción.
+
+**Pendiente**
+- Nombre accesible completo de la tarjeta: hoy el `aria-label` es "CLAVE-N: título" y tapa labels, prioridad y asignado.
+- Columnas con `max-height` en `vh` (zoom alto y barras móviles).
+- Formularios de Miembros y labels: siguen con el error en un banner global. Los colores de label se anuncian como hex.
+- Contraste de `--text-3` sobre `--surface-2` (~4,47:1). `.hide-sm` solo funciona dentro de `.tf-table`.
+- Mensajes crudos posibles cuando el error no es `ApiError` (p. ej. de `supabase-js`).
+- Entrega 5: borrar el código legado confirmado sin uso y mover `ErrorBoundary` a `components/`.
+- Verificación visual en 375/768/1366 px de las pantallas autenticadas (las pruebas cubren 375 px en el panel).

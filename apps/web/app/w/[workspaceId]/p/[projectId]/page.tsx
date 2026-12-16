@@ -53,6 +53,9 @@ function BoardPage() {
   const [openIssueObj, setOpenIssueObj] = useState<Issue | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
+  // Anuncio para lector de pantalla y tarjeta a enfocar tras moverla (se vuelve a montar en otra columna).
+  const [announce, setAnnounce] = useState('');
+  const [refocusId, setRefocusId] = useState<string | null>(null);
   const [quickAdd, setQuickAdd] = useState<{ col: string; title: string; priority: Priority } | null>(null);
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -163,21 +166,32 @@ function BoardPage() {
     });
   };
 
-  const moveIssue = (issueId: string, statusId: string) => {
+  useEffect(() => {
+    if (!refocusId) return;
+    document.querySelector<HTMLElement>(`[data-issue-id="${CSS.escape(refocusId)}"]`)?.focus();
+    setRefocusId(null);
+  }, [refocusId, issues]);
+
+  // Mover no usa run(): no bloquea el resto del tablero (quick-add, otros movimientos) ni borra
+  // el error de otro movimiento. Cada fallo revierte solo su tarjeta y nombra el issue.
+  const moveIssue = async (issueId: string, statusId: string, keepFocus = false) => {
     const issue = issues?.find((i) => i.id === issueId);
     if (!issue || issue.status_id === statusId) return;
+    const key = `${project?.project_key}-${issue.issue_number}`;
+    const colName = statuses.find((s) => s.id === statusId)?.name ?? '';
     const previousStatus = issue.status_id;
-    const setStatus = (value: string | null) =>
-      setIssues((prev) => prev?.map((i) => (i.id === issueId ? { ...i, status_id: value } : i)) ?? null);
+    const setStatus = (value: string | null, from?: string | null) =>
+      setIssues((prev) => prev?.map((i) => (i.id === issueId && (from === undefined || i.status_id === from) ? { ...i, status_id: value } : i)) ?? null);
     setStatus(statusId);
-    void run(async () => {
-      try {
-        await apiFetch(`${base}/issues/${issueId}`, { method: 'PATCH', body: { status_id: statusId } });
-      } catch (e) {
-        setStatus(previousStatus); // revertir solo este movimiento optimista
-        throw e;
-      }
-    });
+    if (keepFocus) setRefocusId(issueId);
+    try {
+      await apiFetch(`${base}/issues/${issueId}`, { method: 'PATCH', body: { status_id: statusId } });
+      setAnnounce(`${key} movido a ${colName}`);
+    } catch (e) {
+      setStatus(previousStatus, statusId); // revertir solo si la tarjeta sigue donde la dejó este movimiento
+      if (keepFocus) setRefocusId(issueId);
+      setError(`No se pudo mover ${key}: ${(e as Error).message}`);
+    }
   };
 
   const onIssueChanged = (changed: Issue | null, labelIds?: string[]) => {
@@ -238,11 +252,15 @@ function BoardPage() {
         <button className={`tf-toggle${mine ? ' on' : ''}`} aria-pressed={mine} onClick={() => setMine(!mine)}><Icon name="user" size={14} />Asignados a mí</button>
         {filtersOn && <button className="tf-link-btn" onClick={() => { setSearch(''); setPrio(''); setLabelFilter(''); setMine(false); }}>Limpiar filtros</button>}
         <span style={{ flex: 1 }} />
-        {issues && <span className="tf-faint">{visible.length} issue{visible.length === 1 ? '' : 's'}</span>}
+        {issues && <span className="tf-faint" aria-live="polite">{visible.length} issue{visible.length === 1 ? '' : 's'}</span>}
         {role === 'MEMBER' && <span className="tf-faint">· Solo propietarios y admins mueven tarjetas</span>}
       </div>
 
       <ErrorAlert message={error} />
+      <p className="sr-only" role="status">{announce}</p>
+      {issues?.length === 100 && (
+        <div className="tf-alert tf-alert-info">Se muestran los primeros 100 issues. Usá la búsqueda o los filtros para encontrar el resto.</div>
+      )}
 
       {issues !== null && statuses.length === 0 && (
         <div className="tf-card">
@@ -276,7 +294,7 @@ function BoardPage() {
                 data-testid={`column-${col.name}`}
                 onDragOver={(e) => { if (movable && col.id !== NO_STATUS) { e.preventDefault(); setDropTarget(col.id); } }}
                 onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropTarget(null); }}
-                onDrop={(e) => { e.preventDefault(); setDropTarget(null); moveIssue(e.dataTransfer.getData('text/plain'), col.id); }}
+                onDrop={(e) => { e.preventDefault(); setDropTarget(null); void moveIssue(e.dataTransfer.getData('text/plain'), col.id); }}
               >
                 <div className="tf-column-head">
                   <span className="tf-chip-dot" style={{ background: col.color }} />
@@ -316,6 +334,7 @@ function BoardPage() {
                     return (
                       <article
                         key={issue.id}
+                        data-issue-id={issue.id}
                         className={`tf-issue${dragging === issue.id ? ' dragging' : ''}`}
                         draggable={movable}
                         tabIndex={0}
@@ -323,7 +342,9 @@ function BoardPage() {
                         onDragStart={(e) => { e.dataTransfer.setData('text/plain', issue.id); setDragging(issue.id); }}
                         onDragEnd={() => setDragging(null)}
                         onClick={() => openIssue(issue.id)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') openIssue(issue.id); }}
+                        onKeyDown={(e) => {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openIssue(issue.id); }
+                        }}
                       >
                         <div className="tf-issue-title">{issue.title}</div>
                         {ids.length > 0 && (
@@ -336,6 +357,16 @@ function BoardPage() {
                           <PriorityTag value={issue.priority} showLabel={false} />
                           <span className="push"><Avatar person={memberOf(issue.assignee_id)} /></span>
                         </div>
+                        {movable && statuses.length > 1 && (
+                          // Alternativa al arrastre para teclado y pantallas táctiles (HTML5 DnD no funciona en táctil).
+                          <select className="tf-select tf-issue-move" draggable={false} aria-label={`Mover ${project?.project_key}-${issue.issue_number} a`}
+                            value={issue.status_id && statuses.some((s) => s.id === issue.status_id) ? issue.status_id : ''}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => { if (e.target.value) void moveIssue(issue.id, e.target.value, true); }}>
+                            {!statuses.some((s) => s.id === issue.status_id) && <option value="">Sin estado</option>}
+                            {statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                          </select>
+                        )}
                       </article>
                     );
                   })}

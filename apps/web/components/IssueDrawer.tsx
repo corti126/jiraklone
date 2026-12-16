@@ -5,7 +5,7 @@ import {
   Activity, apiFetch, canEditIssues, canManage, canMoveIssues, Comment, describeActivity, Issue, Label, Member,
   personName, PRIORITIES, PRIORITY_LABEL, Status, timeAgo,
 } from '../lib/api';
-import { Avatar, Icon, LabelChip, Skeleton, useFocusTrap } from './tf';
+import { Avatar, Icon, LabelChip, Skeleton, useConfirm, useFocusTrap } from './tf';
 
 interface Props {
   issue: Issue;
@@ -55,6 +55,7 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
   const [busy, setBusy] = useState<string | null>(null);
   const busyRef = useRef(false); // el estado llega en el próximo render; el ref corta un doble disparo en el mismo tick
   const [saved, setSaved] = useState<string | null>(null);
+  const [confirmDialog, confirm] = useConfirm();
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const cancelTitle = useRef(false); // Escape en el título: el blur que sigue no debe guardar
 
@@ -89,7 +90,9 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !(e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement)) onClose();
+      if (e.key !== 'Escape' || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+      if (e.target instanceof Element && e.target.closest('.tf-modal')) return; // Escape cierra solo la confirmación
+      onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -153,9 +156,10 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
     }, 'Comentario publicado');
   }
 
-  function deleteComment(c: Comment) {
+  async function deleteComment(c: Comment) {
     if (busyRef.current) return; // no pedir confirmación de algo que no se va a ejecutar
-    if (!confirm('¿Borrar este comentario? No se puede deshacer.')) return;
+    if (!(await confirm({ title: 'Borrar comentario', message: '¿Borrar este comentario? No se puede deshacer.', confirmLabel: 'Borrar' }))) return;
+    if (busyRef.current) { setError('Hay otra operación en curso. Probá de nuevo en un momento.'); return; } // p. ej. el blur del título guardó
     return run('delete-comment', async () => {
       await apiFetch(`${url}/comments/${c.id}`, { method: 'DELETE' });
       await loadSide();
@@ -164,7 +168,8 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
 
   async function archive() {
     if (busyRef.current) return;
-    if (!confirm(`¿Archivar ${issueKey}? Deja de aparecer en el tablero.`)) return;
+    if (!(await confirm({ title: `Archivar ${issueKey}`, message: 'Deja de aparecer en el tablero.', confirmLabel: 'Archivar' }))) return;
+    if (busyRef.current) { setError('Hay otra operación en curso. Probá de nuevo en un momento.'); return; } // p. ej. el blur del título guardó
     await run('archive', async () => {
       await apiFetch(url, { method: 'DELETE' });
       onChanged(null);
@@ -194,6 +199,7 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
   useFocusTrap(panelRef);
   return (
     <>
+      {confirmDialog}
       <div className="tf-drawer-bg" onClick={onClose} aria-hidden="true" />
       <aside ref={panelRef} tabIndex={-1} className="tf-drawer" role="dialog" aria-modal="true" aria-label={`Issue ${issueKey}`} aria-busy={locked}>
         <div className="tf-drawer-head">

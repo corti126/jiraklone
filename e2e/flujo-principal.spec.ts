@@ -151,8 +151,8 @@ test.describe('Flujo principal', () => {
     await expect(page.getByLabel('Filtrar por label')).toHaveValue('');
     await expect(page.getByRole('article')).toHaveCount(2);
     await toArchive.click();
-    page.once('dialog', (d) => d.accept());
     await page.getByRole('dialog', { name: 'Issue E2E-2' }).getByRole('button', { name: 'Archivar' }).click();
+    await page.getByRole('alertdialog', { name: 'Archivar E2E-2' }).getByRole('button', { name: 'Archivar' }).click();
     await expect(toArchive).toHaveCount(0);
     await expect(page.getByRole('dialog', { name: 'Issue E2E-2' })).toBeHidden();
     await expect(page).not.toHaveURL(/[?&]issue=/);

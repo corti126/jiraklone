@@ -3,7 +3,7 @@
 import { useParams } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { AppShell } from '../../../../components/AppShell';
-import { Avatar, Empty, ErrorAlert, Icon, LabelChip, LoadFailure, ROLE_LABEL, RoleChip, Skeleton } from '../../../../components/tf';
+import { Avatar, Empty, ErrorAlert, Icon, LabelChip, LoadFailure, ROLE_LABEL, RoleChip, Skeleton, useConfirm } from '../../../../components/tf';
 import { useAuthContext } from '../../../../hooks/AuthContext';
 import { apiFetch, canManage, Label, Member, personName, timeAgo } from '../../../../lib/api';
 
@@ -27,6 +27,7 @@ export default function SettingsPage() {
   const [newLabel, setNewLabel] = useState({ name: '', color: LABEL_COLORS[4] });
   const [loadError, setLoadError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmDialog, confirm] = useConfirm();
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -84,6 +85,7 @@ export default function SettingsPage() {
 
   return (
     <AppShell workspaceId={workspaceId} crumbs={[{ href: '/dashboard', label: 'Workspaces' }, { href: `/w/${workspaceId}`, label: wsName || '…' }, { label: 'Miembros y labels' }]}>
+      {confirmDialog}
       {loadError ? <LoadFailure error={loadError} what="El workspace" onRetry={load} /> : (<>
       <div className="tf-page-head">
         <div>
@@ -137,7 +139,11 @@ export default function SettingsPage() {
                       <td style={{ textAlign: 'right' }}>
                         {canEdit && (
                           <button className="tf-icon-btn" title="Quitar del workspace" aria-label={`Quitar a ${personName(m.profile)}`} disabled={busy}
-                            onClick={() => { if (confirm(`¿Quitar a ${personName(m.profile)} del workspace?`)) void run(() => apiFetch(`${base}/members/${m.user_id}`, { method: 'DELETE' }), 'Miembro quitado.'); }}>
+                            onClick={async () => {
+                              if (await confirm({ title: 'Quitar miembro', message: `¿Quitar a ${personName(m.profile)} del workspace?`, confirmLabel: 'Quitar' })) {
+                                void run(() => apiFetch(`${base}/members/${m.user_id}`, { method: 'DELETE' }), 'Miembro quitado.');
+                              }
+                            }}>
                             <Icon name="trash" />
                           </button>
                         )}
@@ -174,7 +180,11 @@ export default function SettingsPage() {
               <span className="grow"><LabelChip label={l} /></span>
               {manage && (
                 <button className="tf-icon-btn" aria-label={`Borrar label ${l.name}`} disabled={busy}
-                  onClick={() => { if (confirm(`¿Borrar la label "${l.name}"? Se quita de todos los issues.`)) void run(() => apiFetch(`${base}/labels/${l.id}`, { method: 'DELETE' })); }}>
+                  onClick={async () => {
+                    if (await confirm({ title: 'Borrar label', message: `¿Borrar la label "${l.name}"? Se quita de todos los issues.`, confirmLabel: 'Borrar' })) {
+                      void run(() => apiFetch(`${base}/labels/${l.id}`, { method: 'DELETE' }));
+                    }
+                  }}>
                   <Icon name="trash" />
                 </button>
               )}

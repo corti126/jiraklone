@@ -7,7 +7,7 @@ import { AppShell } from '../../../components/AppShell';
 import { Avatar, Empty, Icon, LoadFailure, Modal, PriorityTag, RoleChip, Skeleton } from '../../../components/tf';
 import { useAuthContext } from '../../../hooks/AuthContext';
 import {
-  apiFetch, canManage, describeActivity, personName, PRIORITIES, PRIORITY_LABEL, timeAgo, WorkspaceSummary,
+  ApiError, apiFetch, canManage, describeActivity, personName, PRIORITIES, PRIORITY_LABEL, timeAgo, WorkspaceSummary,
 } from '../../../lib/api';
 
 const PRIO_COLOR = { urgent: 'var(--p-urgent)', high: 'var(--p-high)', medium: 'var(--p-medium)', low: 'var(--p-low)' } as const;
@@ -24,6 +24,7 @@ export default function WorkspacePage() {
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ name: '', project_key: '', description: '' });
   const [formError, setFormError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; project_key?: string }>({});
   const [busy, setBusy] = useState(false);
   const [navKey, setNavKey] = useState(0);
 
@@ -50,8 +51,17 @@ export default function WorkspacePage() {
 
   async function createProject(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
+    if (busy) return;
     setFormError(null);
+    // Mismas reglas que la API (routes/projects.ts) para avisar por campo antes de enviar.
+    const key = form.project_key.trim().toUpperCase();
+    const errs: typeof fieldErrors = {};
+    if (!form.name.trim()) errs.name = 'Ingresá un nombre.';
+    if (!key) errs.project_key = 'Ingresá una clave para el proyecto.';
+    else if (!PROJECT_KEY.test(key)) errs.project_key = 'La clave debe empezar con una letra y tener hasta 10 letras o números (p. ej. WEB, API2).';
+    setFieldErrors(errs);
+    if (errs.name || errs.project_key) { document.getElementById(errs.name ? 'p-name' : 'p-key')?.focus(); return; }
+    setBusy(true);
     try {
       const r = await apiFetch<{ project: { id: string } }>(`/api/workspaces/${workspaceId}/projects`, {
         method: 'POST',
@@ -60,10 +70,17 @@ export default function WorkspacePage() {
       setNavKey((k) => k + 1);
       router.push(`/w/${workspaceId}/p/${r.project.id}`);
     } catch (err) {
-      setFormError((err as Error).message);
+      const raw = err instanceof ApiError ? err.raw ?? '' : '';
+      const field = /^(Invalid project key|Project key is required)/.test(raw) ? 'project_key' : /^(Name is required|Invalid name)/.test(raw) ? 'name' : null;
+      if (field) { setFieldErrors({ [field]: (err as Error).message }); document.getElementById(field === 'name' ? 'p-name' : 'p-key')?.focus(); }
+      else setFormError((err as Error).message);
       setBusy(false);
     }
   }
+  const closeCreate = () => { if (!busy) setCreating(false); };
+  const fieldProps = (k: 'name' | 'project_key') => ({
+    'aria-invalid': !!fieldErrors[k], 'aria-describedby': fieldErrors[k] ? `p-${k}-error` : undefined,
+  });
 
   const t = summary?.totals;
   const openByPrio = summary ? PRIORITIES.map((p) => [p, summary.by_priority[p] ?? 0] as const) : [];
@@ -81,7 +98,7 @@ export default function WorkspacePage() {
           <p>Resumen del trabajo del equipo.</p>
         </div>
         {canManage(role) && (
-          <button className="tf-btn" onClick={() => { setForm({ name: '', project_key: '', description: '' }); setFormError(null); setCreating(true); }}>
+          <button className="tf-btn" onClick={() => { setForm({ name: '', project_key: '', description: '' }); setFormError(null); setFieldErrors({}); setCreating(true); }}>
             <Icon name="plus" />Nuevo proyecto
           </button>
         )}
@@ -181,27 +198,31 @@ export default function WorkspacePage() {
       {creating && (
         <Modal
           title="Nuevo proyecto"
-          onClose={() => setCreating(false)}
+          onClose={closeCreate}
           footer={<>
-            <button className="tf-btn tf-btn-ghost" onClick={() => setCreating(false)}>Cancelar</button>
-            <button className="tf-btn" form="project-form" disabled={busy || !form.name.trim() || !form.project_key.trim()}>{busy ? 'Creando…' : 'Crear proyecto'}</button>
+            <button className="tf-btn tf-btn-ghost" disabled={busy} onClick={closeCreate}>Cancelar</button>
+            <button className="tf-btn" form="project-form" disabled={busy}>{busy ? 'Creando…' : 'Crear proyecto'}</button>
           </>}
         >
-          <form id="project-form" onSubmit={createProject} style={{ display: 'grid', gap: 14 }}>
-            {formError && <div className="tf-alert tf-alert-error" style={{ margin: 0 }}>{formError}</div>}
+          <form id="project-form" onSubmit={createProject} noValidate aria-busy={busy} style={{ display: 'grid', gap: 14 }}>
+            {formError && <div className="tf-alert tf-alert-error" role="alert" style={{ margin: 0 }}>{formError}</div>}
             <div className="tf-field">
               <label className="tf-label" htmlFor="p-name">Nombre</label>
               <input id="p-name" className="tf-input" autoFocus maxLength={100} placeholder="Ej.: Web App" value={form.name}
+                aria-required="true" {...fieldProps('name')}
                 onChange={(e) => {
                   const name = e.target.value;
                   const suggested = suggestKey(name);
                   setForm((f) => ({ ...f, name, project_key: f.project_key && f.project_key !== suggestKey(f.name) ? f.project_key : suggested }));
                 }} />
+              {fieldErrors.name && <span id="p-name-error" className="tf-field-error">{fieldErrors.name}</span>}
             </div>
             <div className="tf-field">
               <label className="tf-label" htmlFor="p-key">Clave</label>
               <input id="p-key" className="tf-input tf-mono" maxLength={10} placeholder="WEB" value={form.project_key}
+                aria-required="true" {...fieldProps('project_key')}
                 onChange={(e) => setForm({ ...form, project_key: e.target.value.toUpperCase() })} />
+              {fieldErrors.project_key && <span id="p-project_key-error" className="tf-field-error">{fieldErrors.project_key}</span>}
               <span className="tf-faint">Prefijo de los issues: {form.project_key || 'KEY'}-1, {form.project_key || 'KEY'}-2…</span>
             </div>
             <div className="tf-field">
@@ -216,8 +237,10 @@ export default function WorkspacePage() {
   );
 }
 
+const PROJECT_KEY = /^[A-Z][A-Z0-9]{0,9}$/;
+
 function suggestKey(name: string) {
-  return name.replace(/[^a-zA-Z0-9 ]/g, '').split(' ').filter(Boolean).map((w) => w[0]).join('').toUpperCase().slice(0, 5);
+  return name.replace(/[^a-zA-Z0-9 ]/g, '').split(' ').filter(Boolean).map((w) => w[0]).join('').toUpperCase().replace(/^[0-9]+/, '').slice(0, 5); // la clave no puede empezar con número
 }
 
 function Stat({ icon, label, value, sub }: { icon: 'folder' | 'clock' | 'check' | 'user'; label: string; value?: number; sub?: string }) {

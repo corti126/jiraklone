@@ -279,6 +279,7 @@ a.tf-list-row:hover { background: var(--surface-2); }
 .tf-issue-title { font-weight: 500; line-height: 1.4; word-break: break-word; }
 .tf-issue-meta { display: flex; align-items: center; gap: 8px; }
 .tf-issue-meta .push { margin-left: auto; }
+.tf-issue-move { height: 32px; padding: 0 8px; font-size: 12px; width: 100%; }
 .tf-labels { display: flex; flex-wrap: wrap; gap: 4px; }
 .tf-quick-add { display: flex; gap: 6px; padding: 0 8px 10px; }
 .tf-quick-add .tf-input { height: 32px; }

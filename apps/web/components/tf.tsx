@@ -4,7 +4,8 @@
  * Componentes visuales base de JiraKlone (clases tf-* de app/globals.css).
  * Los componentes de components/ui/* dependían de Tailwind, que no está instalado.
  */
-import { CSSProperties, ReactNode, RefObject, useEffect, useRef } from 'react';
+import { CSSProperties, ReactNode, RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { isMissingOrForbidden, Label, PersonRef, personName, Priority, PRIORITY_LABEL } from '../lib/api';
 
 export type IconName =
@@ -156,11 +157,19 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
  * lo mantiene dentro con Tab / Shift+Tab y al cerrar lo devuelve a donde estaba.
  */
 export function useFocusTrap(ref: RefObject<HTMLElement | null>) {
+  // El disparador se lee en el primer render: en el efecto ya sería tarde si un hijo con autoFocus tomó el foco.
+  const opener = useRef<HTMLElement | null | undefined>(undefined);
+  if (opener.current === undefined && typeof document !== 'undefined') opener.current = document.activeElement as HTMLElement | null;
+  // Control que tomó el foco con autoFocus: en StrictMode el efecto corre dos veces y hay que restaurarlo.
+  const initial = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
-    const previous = document.activeElement as HTMLElement | null;
-    if (!root.contains(document.activeElement)) root.focus();
+    const previous = opener.current ?? null;
+    // Referencia lógica al disparador: sobrevive a que la tarjeta se vuelva a montar o cambie de título.
+    const returnIssueId = previous?.dataset.issueId;
+    if (root.contains(document.activeElement)) initial.current ??= document.activeElement as HTMLElement;
+    else (initial.current?.isConnected ? initial.current : root).focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Tab') return;
       const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.getClientRects().length > 0);
@@ -168,6 +177,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>) {
       const first = items[0];
       const last = items[items.length - 1];
       const active = document.activeElement;
+      if (!root.contains(active) && active?.closest('[aria-modal="true"]')) return; // otro diálogo encima maneja su foco
       if (!root.contains(active)) { e.preventDefault(); first.focus(); }
       else if (e.shiftKey && (active === first || active === root)) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
@@ -176,14 +186,18 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>) {
     return () => {
       document.removeEventListener('keydown', onKey);
       if (previous?.isConnected) { previous.focus(); return; }
-      // El disparador se volvió a montar (p. ej. la tarjeta cambió de columna): buscar su reemplazo por nombre.
-      const label = previous?.getAttribute('aria-label');
-      if (previous && label) document.querySelector<HTMLElement>(`${previous.tagName}[aria-label="${CSS.escape(label)}"]`)?.focus();
+      if (!returnIssueId) return;
+      // La tarjeta se volvió a montar (cambió de columna): buscar su reemplazo por id. Si ya no está
+      // (borrada, archivada u oculta por un filtro), el foco va al contenido principal en vez de perderse.
+      const card = document.querySelector<HTMLElement>(`[data-issue-id="${CSS.escape(returnIssueId)}"]`);
+      (card ?? document.getElementById('contenido'))?.focus();
     };
   }, [ref]);
 }
 
-export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+export function Modal({ title, onClose, children, footer, alert }: {
+  title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; alert?: boolean;
+}) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -193,13 +207,40 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
   useFocusTrap(ref);
   return (
     <div className="tf-modal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={ref} tabIndex={-1} className="tf-modal" role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={ref} tabIndex={-1} className="tf-modal" role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title}
+        aria-describedby={alert ? 'tf-modal-desc' : undefined}>
         <div className="tf-modal-head"><h2>{title}</h2></div>
-        <div className="tf-modal-body">{children}</div>
+        <div className="tf-modal-body" id={alert ? 'tf-modal-desc' : undefined}>{children}</div>
         {footer && <div className="tf-modal-foot">{footer}</div>}
       </div>
     </div>
   );
+}
+
+type ConfirmOptions = { title: string; message: string; confirmLabel: string };
+
+/**
+ * Reemplazo accesible de window.confirm: `if (!(await confirm({...}))) return;`.
+ * Devuelve el diálogo (renderizarlo una vez) y la función. Va en un portal para quedar por encima
+ * del panel de detalle; el foco arranca en Cancelar, la opción no destructiva.
+ */
+export function useConfirm() {
+  const [req, setReq] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
+  const confirm = useCallback((o: ConfirmOptions) => new Promise<boolean>((resolve) => setReq((prev) => {
+    prev?.resolve(false); // un pedido nuevo cancela el anterior en vez de dejarlo colgado
+    return { ...o, resolve };
+  })), []);
+  const close = (ok: boolean) => { req?.resolve(ok); setReq(null); };
+  const dialog = req && createPortal(
+    <Modal title={req.title} alert onClose={() => close(false)} footer={<>
+      <button type="button" className="tf-btn tf-btn-ghost" autoFocus onClick={() => close(false)}>Cancelar</button>
+      <button type="button" className="tf-btn tf-btn-danger" onClick={() => close(true)}>{req.confirmLabel}</button>
+    </>}>
+      <p className="tf-muted" style={{ margin: 0 }}>{req.message}</p>
+    </Modal>,
+    document.body,
+  );
+  return [dialog, confirm] as const;
 }
 
 /** Título de la pestaña: las páginas son de cliente y un title de metadata pisaría este tras hidratar. */
