@@ -1,6 +1,6 @@
 # Checklist de lanzamiento (go-live)
 
-**Fecha:** 16/12/2026 · **Rama:** `main` local, 12 commits por delante de `origin/main` (sin push).
+**Fecha:** 16/12/2026 · **Rama:** `main` local, 13 commits por delante de `origin/main` (sin push). Preparación final: [PREPARACION-LANZAMIENTO.md](PREPARACION-LANZAMIENTO.md).
 
 Convención: ✅ hecho y verificado (con evidencia) · 📝 solo documentado o preparado · ⬜ pendiente.
 Nada de este documento se marca ✅ por estar escrito: solo por haberlo comprobado.
@@ -9,8 +9,8 @@ Nada de este documento se marca ✅ por estar escrito: solo por haberlo comproba
 
 | Área | Estado | Evidencia |
 |---|---|---|
-| Frontend (Vercel) | ✅ en línea, ⬜ desactualizado | `GET https://jiraklone.vercel.app/login` → 200. No incluye los commits locales. No pude comprobar qué commit exacto está desplegado (el último deploy documentado es del 14/12, y `docs/PENDIENTES-INFRAESTRUCTURA.md` #6 indica que la Fase 2 y el sprint 3.1 tampoco se desplegaron). |
-| API (Render) | ✅ en línea, ⬜ desactualizada | `GET /health` → 200 tras ~28 s de arranque en frío; sin token → 401. Misma situación que la web. |
+| Frontend (Vercel) | ✅ en línea, ⬜ desactualizado | `/login` → 200. Un solo deploy de producción (hace 2 días, por CLI); Git no conectado. |
+| API (Render) | ✅ en línea, ⬜ muy desactualizada | `/health` → 200 tras ~28 s en frío. Corre `d66d6fd`, el primer commit del repo (único deployment registrado en GitHub). |
 | CORS en producción | ✅ | Preflight desde `https://jiraklone.vercel.app` → 204 con `Access-Control-Allow-Origin`; desde otro origen → sin cabecera. |
 | RLS y grants | ✅ | Con la anon key, `rest/v1/issue`, `profile` y `workspace` → 401 `42501` (permiso denegado). |
 | Confirmación de email | ✅ activa | `auth/v1/settings`: `mailer_autoconfirm=false`. |
@@ -33,7 +33,7 @@ Nada de este documento se marca ✅ por estar escrito: solo por haberlo comproba
 
 | # | Acción | Orden | Riesgo |
 |---|---|---|---|
-| B1 | `git push origin main` (12 commits) | 1 | Bajo: el repo es privado y no hay auto-deploy (Render `autoDeploy: false`, Vercel por CLI). |
+| B1 | `git push origin main` (13 commits) | 1 | Bajo: Vercel no tiene Git conectado y Render no desplegó ante pushes anteriores; confirmar Auto-Deploy = No en el panel antes. Ver PREPARACION-LANZAMIENTO.md §3. |
 | B2 | Deploy manual de la API en Render (Manual Deploy → último commit) | 2 | Medio: cambia reglas de la API (archivados devuelven 409, 503 si el JWKS cae, salir del workspace). Compatible con la web actual. |
 | B3 | Deploy de la web (`vercel --prod` desde `apps/web`) | 3, después de B2 | Bajo: la web nueva usa los mensajes y endpoints que ya existen en la API nueva. Desplegarla antes que la API solo deja sin traducir los textos nuevos. |
 | B4 | Crear el proyecto Supabase de staging y aplicarle la migración | independiente | Ninguno sobre producción si se siguen los pasos de `docs/STAGING.md`. |
@@ -47,7 +47,7 @@ Nada de este documento se marca ✅ por estar escrito: solo por haberlo comproba
 - ⬜ Confirmar en Render que `MIGRATE_DATABASE_URL` **no** está entre las variables del servicio.
 - ⬜ Confirmar en Supabase producción: Site URL `https://jiraklone.vercel.app` y Redirect URLs con esa URL
   (el registro no manda `emailRedirectTo`: el link de confirmación usa la Site URL).
-- ⬜ Revisar en Supabase que los backups diarios del plan estén activos y anotar cómo restaurar.
+- ⬜ Backups: el estado en el plan Free no está verificado. Hacer un dump manual y probar la restauración en local antes del deploy (PREPARACION-LANZAMIENTO.md §6).
 - ⬜ Tomar las capturas de `docs/CAPTURAS.md` con datos de demostración.
 
 ## D. Implican riesgo o cambios en producción
@@ -93,7 +93,7 @@ No correr el E2E autenticado contra producción.
 
 ## Rollback
 
-- **API:** en Render → Deploys → "Rollback" al deploy anterior. No hay cambios de schema, así que el
-  rollback de código es seguro.
-- **Web:** en Vercel → Deployments → el deploy anterior → "Promote to Production" (o `vercel rollback`).
-- **Orden si hay que revertir ambos:** web primero, después API.
+Detalle, identificadores de los deploys actuales y límites de cada plataforma en
+[PREPARACION-LANZAMIENTO.md §7](PREPARACION-LANZAMIENTO.md#7-rollback). Resumen: Render → "Rollback to this
+deploy" (plan Free: solo los 2 deploys previos); Vercel → "Instant Rollback" (Hobby: solo el deploy de
+producción inmediatamente anterior). Sin cambios de schema, la base no necesita rollback.
