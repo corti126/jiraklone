@@ -150,8 +150,8 @@ apuntan a producción.
 | Monitoreo externo / alertas | **no** | no | Sin aviso si la API cae |
 | Logs de errores | sí (logs de Render, `[api] error interno`, `[auth]`) | no revisados | Retención según el plan gratuito |
 | Backups de Supabase | **desconocido** | **no** | La documentación oficial de Supabase se contradice sobre los backups diarios del plan Free, y recomienda que los proyectos Free exporten sus datos con `supabase db dump` y guarden copias fuera de la plataforma. No pude ver el panel |
-| Backup propio (`pg_dump`) | no | no | Nunca se hizo ni se probó una restauración |
-| Restauración | no documentada en la práctica | no | — |
+| Backup propio (`pg_dump`) | sí: `scripts/backup/dump-produccion.sh` | **sí, 16/12** | Restauración local con datos idénticos por hash: `docs/BACKUP-Y-RECUPERACION.md` |
+| Restauración | documentada | **sí, en local** | La recuperación real en producción no se ensayó (requiere decisión) |
 
 Recomendado antes del lanzamiento (tus pasos):
 1. Mirar Database → Backups en el panel de producción y anotar qué hay.

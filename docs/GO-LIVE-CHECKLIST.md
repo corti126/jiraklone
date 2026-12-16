@@ -47,7 +47,7 @@ Nada de este documento se marca ✅ por estar escrito: solo por haberlo comproba
 - ⬜ Confirmar en Render que `MIGRATE_DATABASE_URL` **no** está entre las variables del servicio.
 - ⬜ Confirmar en Supabase producción: Site URL `https://jiraklone.vercel.app` y Redirect URLs con esa URL
   (el registro no manda `emailRedirectTo`: el link de confirmación usa la Site URL).
-- ⬜ Backups: el estado en el plan Free no está verificado. Hacer un dump manual y probar la restauración en local antes del deploy (PREPARACION-LANZAMIENTO.md §6).
+- ✅ Backup manual probado el 16/12: dump de `public` y `auth` restaurado en local con datos idénticos por hash ([BACKUP-Y-RECUPERACION.md](BACKUP-Y-RECUPERACION.md)). ⬜ Backups automáticos de Supabase: sin verificar en el panel. ⬜ Repetir el dump justo antes del deploy y cifrar la carpeta.
 - ⬜ Tomar las capturas de `docs/CAPTURAS.md` con datos de demostración.
 
 ## D. Implican riesgo o cambios en producción
@@ -77,7 +77,8 @@ Nada de este documento se marca ✅ por estar escrito: solo por haberlo comproba
 - Errores: los 5xx quedan en los logs de Render con `[api] error interno`; los 503 de JWKS con `[auth]`.
 
 ## Backup y recuperación
-- Datos: los backups dependen del plan de Supabase (ver C). No hay export propio.
+- Datos: backup manual con `scripts/backup/dump-produccion.sh` y restauración probada (ver
+  `docs/BACKUP-Y-RECUPERACION.md`). Los backups automáticos del plan de Supabase siguen sin verificar.
 - Código: el repo en GitHub. Configuración: `render.yaml`; las variables viven en los paneles.
 
 ## Verificación posterior al deploy
