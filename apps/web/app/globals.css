@@ -304,6 +304,28 @@ a.tf-list-row:hover { background: var(--surface-2); }
 .tf-title-input { font-family: inherit; color: var(--text); background: transparent; font-size: 20px; font-weight: 650; border: 1px solid transparent; padding: 4px 6px; margin-left: -6px; border-radius: 6px; width: 100%; }
 .tf-title-input:hover { border-color: var(--border); }
 .tf-title-input:focus { outline: none; border-color: var(--accent); }
+.tf-title-input:read-only:hover, .tf-title-input:read-only:focus { border-color: transparent; }
+.tf-title-input:read-only:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tf-textarea:read-only { background: var(--surface-2); }
+.tf-save-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #067647; min-height: 20px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tf-save-state:has(.tf-spinner) { color: var(--text-2); }
+.tf-spinner-sm { width: 12px; height: 12px; border-width: 2px; }
+.tf-alert-dismiss { display: flex; align-items: flex-start; gap: 8px; justify-content: space-between; }
+.tf-alert-dismiss .tf-icon-btn { width: 24px; height: 24px; flex: none; color: inherit; }
+.tf-drawer-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tf-counter { margin-left: auto; font-variant-numeric: tabular-nums; }
+.tf-drawer-panel { display: grid; gap: 12px; padding-top: 14px; }
+.tf-drawer [role='tabpanel'][hidden] { display: none; } /* una clase con display no debe anular hidden */
+.tf-comment-meta { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.tf-comment-meta b { font-weight: 600; }
+.tf-comment-form { display: grid; gap: 8px; }
+.tf-drawer .tf-link-btn { min-height: 24px; }
+.tf-drawer .tf-link-btn:disabled { opacity: .55; cursor: default; }
+.tf-link-danger { color: #b42318; font-size: 12.5px; }
+.tf-drawer-dates { margin: 0; padding-top: 12px; border-top: 1px solid var(--border); display: grid; gap: 6px; font-size: 12.5px; }
+.tf-drawer-date { display: grid; gap: 1px; }
+.tf-drawer-date dt { color: var(--text-3); }
+.tf-drawer-date dd { margin: 0; color: var(--text-2); }
 .tf-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
 .tf-tab { background: none; border: 0; padding: 8px 10px; cursor: pointer; color: var(--text-2); font-weight: 550; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tf-tab.on { color: var(--text); border-bottom-color: var(--accent); }
@@ -312,7 +334,7 @@ a.tf-list-row:hover { background: var(--surface-2); }
 .tf-comment-body p { margin: 2px 0 0; white-space: pre-wrap; word-break: break-word; }
 .tf-label-pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .tf-label-pick button { border: 1px solid var(--border-strong); background: var(--surface); }
-.tf-label-pick button.on { border-color: transparent; }
+.tf-label-pick button.on { color: var(--text); font-weight: 600; } /* activo: check + borde del color de la label */
 
 /* ---------- Auth ---------- */
 .tf-auth { min-height: 100vh; display: grid; grid-template-columns: 1fr 1fr; }

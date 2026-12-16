@@ -82,7 +82,7 @@ Mantener la identidad actual y corregirla. No se rediseña.
 | Entrega | Contenido | Estado |
 |---|---|---|
 | 1 | Errores en español (API y Supabase Auth), sesión expirada, pantallas "no existe o sin acceso" y Reintentar, `not-found`/`error`, accesibilidad del shell (skip link, `aria-current`, menú móvil, notificaciones), títulos de pestaña, tokens de contraste, roles en español, `prefers-reduced-motion` | **Hecha** |
-| 2 | IssueDrawer: sin doble envío, "Guardado", revertir título, tabs ARIA, solo lectura legible, anuncios `aria-live` | Pendiente |
+| 2 | IssueDrawer: sin doble envío, "Guardado", revertir título, tabs ARIA, solo lectura legible, anuncios `aria-live` | **Hecha** |
 | 3 | Kanban: botón "Mover a…" (teclado y táctil), errores por movimiento, `busy` por operación, aviso de 100 issues, columnas con zoom y en móvil, tarjeta con nombre accesible completo | Pendiente |
 | 4 | Formularios: errores por campo en los modales de workspace y proyecto, validación de la clave en cliente, confirmaciones con `Modal` en vez de `confirm()` | Pendiente |
 | 5 | Limpieza: borrar código legado sin uso, pasar los estilos inline repetidos a clases, objetivos táctiles, verificación final a 375/390/768/1366/1920 | Pendiente |
@@ -138,3 +138,52 @@ Mantener la identidad actual y corregirla. No se rediseña.
 - En la primera medición la barra todavía animaba su salida (x + ancho = 18,6 px). Desde la siguiente, el locator por rol ya no resolvía y `boundingBox()` esperó hasta el timeout. El trace muestra la espera en `waiting for getByRole('complementary'…)`.
 - La captura confirma que la barra estaba cerrada.
 - La prueba ahora verifica `toBeHidden()`, que es más estricta: con `visibility: visible` fuera de pantalla fallaría. También verifica `aria-expanded` del botón "Menú" (antes "Abrir menú"), la apertura con x = 0, y que Escape cierra y devuelve el foco.
+
+## 5. Entrega 2 — panel de detalle (IssueDrawer)
+
+Base: commit `a102598` (entrega 1).
+
+**Criterios de aceptación y cómo se cumplen**
+
+| # | Criterio | Implementación |
+|---|---|---|
+| 1 | Sin envíos duplicados | `run()` con `busyRef`, que corta el doble disparo en el mismo tick, y estado `busy`. Mientras hay una operación, los demás controles quedan deshabilitados: comentar (incluido Ctrl+Enter), descripción, selects, labels, borrar y archivar. Borrar y archivar no piden confirmación si hay otra operación en curso. |
+| 2 | Confirmación de guardado | `role="status"` en la cabecera: "Guardando…" y luego "Estado actualizado", "Comentario publicado", etc. El error se muestra con `role="alert"` y se puede descartar. Si el PATCH del título falla, el título vuelve al valor guardado; Escape descarta la edición sin guardar. |
+| 3 | Descripción y solo lectura | `maxLength` 20.000 con contador vinculado. Quien no puede editar ve los campos en `readOnly` (antes `disabled`), legibles y alcanzables con teclado. |
+| 4 | Fechas | Creado, Actualizado y Resuelto en formato absoluto (`es-AR`), con el tiempo relativo en `title`. No hay fecha de inicio ni de vencimiento en el schema: agregarlas requiere una migración, fuera de alcance. |
+| 5 | Comentarios y actividad | Pestañas con el patrón ARIA completo: flechas, Inicio, Fin y `tabindex` rotativo. Error de carga con Reintentar. Comentario con máximo de 5.000 caracteres, marca "(editado)", "Borrar" con nombre accesible y contraste AA. |
+| 6 | Labels | Texto legible y check visible cuando están activas (`aria-pressed` se mantiene). |
+| 7 | Foco (3.1) | Se conservan la trampa de foco, Escape y el retorno de foco. Nuevo: si la tarjeta cambió de columna y se volvió a montar, el foco vuelve a la tarjeta nueva (`useFocusTrap`). |
+| 8 | Kanban | No se tocó `p/[projectId]/page.tsx`. Se mantienen los contratos `onChanged` y `onClose`, y la E2E del flujo principal sigue igual. |
+
+**Archivos fuera de `IssueDrawer.tsx` y su CSS, con justificación**
+- `lib/api.ts`: `resolved_at` en el tipo `Issue`. La API ya lo devuelve; hacía falta para mostrar la fecha de resolución.
+- `components/tf.tsx`: fallback de retorno de foco en `useFocusTrap`. Sin esto, al cambiar el estado desde el panel el foco se perdía al cerrarlo. El problema existía antes y lo detectó la prueba nueva.
+- `e2e/issue-drawer.spec.ts` (nuevo): tres pruebas con la API simulada (`page.route`). No inician sesión ni tocan Supabase: las rutas de Supabase se abortan y la sesión es un token falso en `localStorage`. Corren solo en local y cubren:
+  - doble Ctrl+Enter, que hace un solo POST;
+  - "Guardando…" y la confirmación;
+  - pestañas con teclado y panel oculto;
+  - Escape en el título sin guardar;
+  - fechas;
+  - retorno de foco;
+  - error en español con el título revertido;
+  - 375 px sin scroll horizontal.
+
+**Revisión `ecc:code-reviewer`:** sin hallazgos CRITICAL. Los dos HIGH están corregidos y con prueba:
+- Escape en el título guardaba igual, por el closure del blur.
+- `hidden` en un tabpanel con clase `display: grid` no ocultaba el panel.
+
+También se corrigieron dos MEDIUM:
+- el título se revertía si había otra operación en curso;
+- archivar o borrar pedían confirmación y no hacían nada.
+
+Pendiente (MEDIUM): el retorno de foco busca la tarjeta por `aria-label`, que incluye el título. Si el título cambia en el mismo momento, el foco no vuelve. Lo robusto es un `data-issue-id` en la tarjeta, que corresponde a la entrega 3 (Kanban).
+
+**Verificación**
+- `tsc` de web: OK. Build de web: OK.
+- Tests de web: 6/6. Tests de la API: 166/166.
+- E2E sin credenciales: 5 passed y 2 skipped (las 3 del panel simulado pasan).
+- E2E completo contra Supabase local (`npm run test:e2e:local`, ver `docs/E2E-SUPABASE-LOCAL.md`): 6 passed y 1 skipped (alta real, omitida a propósito).
+- Capturas de escritorio y móvil revisadas (`e2e/capturas/8-*` y `9-*`, ignoradas por git).
+
+**Siguiente:** la entrega 3 (Kanban) arranca con el `data-issue-id` pendiente.

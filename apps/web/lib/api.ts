@@ -171,6 +171,7 @@ export interface Issue {
   assignee_id?: string | null;
   priority: Priority;
   is_active?: boolean;
+  resolved_at?: string | null;
   createdAt?: string;
   updatedAt?: string;
 }

@@ -175,7 +175,10 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>) {
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
-      if (previous?.isConnected) previous.focus();
+      if (previous?.isConnected) { previous.focus(); return; }
+      // El disparador se volvió a montar (p. ej. la tarjeta cambió de columna): buscar su reemplazo por nombre.
+      const label = previous?.getAttribute('aria-label');
+      if (previous && label) document.querySelector<HTMLElement>(`${previous.tagName}[aria-label="${CSS.escape(label)}"]`)?.focus();
     };
   }, [ref]);
 }
