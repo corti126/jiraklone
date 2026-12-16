@@ -16,6 +16,8 @@
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "playwright test",
     "test:e2e:local": "playwright test -c playwright.local.config.ts",
+    "test:e2e:staging": "playwright test -c playwright.staging.config.ts",
+    "test:e2e:guard": "node --test e2e/env-guard.unit.mjs",
     "e2e:local:setup": "node scripts/e2e-local/setup.mjs",
     "e2e:local:stop": "supabase stop",
     "db:migrate": "npm run db:migrate --workspace=@taskflow/db",

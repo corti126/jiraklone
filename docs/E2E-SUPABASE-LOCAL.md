@@ -36,9 +36,45 @@ npm run e2e:local:stop    # apaga los contenedores (los datos quedan en el volum
   `SUPABASE_PROJECT_REF` como siempre.
 - Además aborta si cualquier variable que heredan web, API y tests contiene el ref de producción
   (leído de `apps/api/.env` y `apps/web/.env.local`) o un host `supabase.co`/`supabase.com`.
-- Con la config normal (`npm run test:e2e`), si web/API apuntan a producción (o `E2E_BASE_URL` es remoto)
-  se quitan `E2E_EMAIL`, `E2E_PASSWORD` y `E2E_REGISTER_EMAIL`: las pruebas autenticadas quedan omitidas.
+- Con la config normal (`npm run test:e2e`) se quitan siempre `E2E_EMAIL`, `E2E_PASSWORD` y
+  `E2E_REGISTER_EMAIL`: las pruebas autenticadas quedan omitidas aunque estén en el shell o en `e2e/.env`.
+  Esa config sí puede reutilizar servidores abiertos a mano, por eso nunca corre nada autenticado.
+- El ref de producción es una constante en `e2e/env-guard.mjs` (es público: está en la URL del proyecto y en
+  `apps/api/.env.example`), unida a los refs leídos de los `.env` locales. La guarda funciona igual en CI.
+- Las guardas están en `e2e/env-guard.mjs` y tienen pruebas propias: `npm run test:e2e:guard`.
 - `e2e:local:setup` aplica migraciones solo contra el `DB_URL` de `supabase status` y aborta si no es loopback.
 - `registro.spec.ts` (alta real) sigue omitido: no se define `E2E_REGISTER_EMAIL`.
+
+## E2E autenticado contra staging (preparado, sin proyecto todavía)
+
+Hoy no existe un proyecto Supabase de staging. Crearlo, aplicarle las migraciones y dar de alta la cuenta de
+prueba queda pendiente de autorización. Cuando exista:
+
+1. `copy e2e\.env.staging.example e2e\.env.staging.local` (ignorado por git) y completarlo.
+2. Cerrar cualquier `npm run dev` (puertos 3000 y 5000 libres).
+3. `npm run test:e2e:staging`.
+
+`playwright.staging.config.ts` carga solo ese archivo (pisa las variables del shell), levanta web y API
+nuevas (`reuseExistingServer: false`) y **aborta antes de arrancar nada** si:
+- falta una variable obligatoria;
+- `SUPABASE_PROJECT_REF` es el ref de producción (la constante o el de los `.env` locales);
+- `NEXT_PUBLIC_SUPABASE_URL` no es `https://<SUPABASE_PROJECT_REF>.supabase.co`;
+- `DATABASE_URL` no contiene el ref de staging;
+- `SUPABASE_LOCAL_AUTH_URL` tiene valor, o `E2E_BASE_URL` / `NEXT_PUBLIC_API_URL` no son localhost;
+- cualquier variable heredada menciona el ref de producción.
+`registro.spec.ts` sigue omitido en staging (se borra `E2E_REGISTER_EMAIL`).
+
+No se pudo probar contra un staging real: lo verificado son las guardas (`npm run test:e2e:guard` y un
+`--list` con un archivo que apuntaba a producción, que abortó).
+
+## Variables por proceso
+
+| Proceso | Variables | Local (stack) | Staging |
+|---|---|---|---|
+| Playwright | `E2E_BASE_URL`, `E2E_EMAIL`, `E2E_PASSWORD` (`E2E_REGISTER_EMAIL` opcional, solo stack) | generadas | a mano |
+| API (`apps/api`) | `NODE_ENV`, `PORT`, `CORS_ALLOWED_ORIGINS`, `DATABASE_URL` y el issuer: `SUPABASE_LOCAL_AUTH_URL` (stack) o `SUPABASE_PROJECT_REF` (staging) | loopback | ref de staging |
+| Web (`apps/web`) | `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | loopback | `https://<ref>.supabase.co` |
+
+Las tres heredan el entorno del proceso de Playwright; Next.js y dotenv no pisan lo que ya está definido.
 
 Studio local: http://127.0.0.1:54323 · emails capturados (Mailpit): http://127.0.0.1:54324
