@@ -20,7 +20,7 @@
     "test:e2e:guard": "node --test e2e/env-guard.unit.mjs",
     "e2e:local:setup": "node scripts/e2e-local/setup.mjs",
     "e2e:local:stop": "supabase stop",
-    "db:migrate": "npm run db:migrate --workspace=@taskflow/db",
+    "db:migraciones:revisar": "npm run migraciones:revisar --workspace=@taskflow/db",
     "docker:start": "docker-compose -f docker/compose.yml up -d",
     "docker:stop": "docker-compose -f docker/compose.yml down"
   },

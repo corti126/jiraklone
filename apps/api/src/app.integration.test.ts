@@ -1296,6 +1296,17 @@ describe('Actividad y resumen del workspace', () => {
     expect(other.body.activity).toEqual([]);
   });
 
+  it('editar la descripción registra el cambio sin copiar el texto al log', async () => {
+    const long = 'x'.repeat(5000);
+    await api('PATCH', issueBase(ID.projA, ID.issueA1), { user: USERS.memberA, body: { description: long } });
+    const res = await api('GET', `/api/workspaces/${ID.wsA}/activity`, { user: USERS.guestA });
+    const upd = (res.body.activity as { action: string; changed_fields: Record<string, unknown>; old_values: Record<string, unknown> }[])
+      .find((a) => a.action === 'updated')!;
+    expect(upd.changed_fields.description).toBe(true);
+    expect(Object.keys(upd.old_values)).toEqual(['description']);
+    expect(JSON.stringify(upd)).not.toContain(long);
+  });
+
   it('summary: totales del workspace propio y issues asignados al usuario', async () => {
     issueRow(ID.issueA1)!.assignee_id = USERS.memberA;
     issueRow(ID.issueA1)!.priority = 'urgent';

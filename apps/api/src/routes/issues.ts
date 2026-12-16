@@ -780,8 +780,10 @@ router.patch(
         const old: Record<string, unknown> = {};
         for (const field of tracked) {
           if (updated[field] !== issue[field]) {
-            changed[field] = updated[field];
-            old[field] = issue[field];
+            // La descripción (hasta 20 000 caracteres) no se copia al log: con marcar el cambio alcanza
+            // y el feed de actividad (100 entradas) no crece a varios MB.
+            changed[field] = field === 'description' ? true : updated[field];
+            old[field] = field === 'description' ? true : issue[field];
           }
         }
         if (Object.keys(changed).length > 0) {

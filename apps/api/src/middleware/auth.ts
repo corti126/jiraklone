@@ -229,36 +229,3 @@ export async function authMiddleware(
     });
   }
 }
-
-// ==========================================
-// Middleware de verificación de permisos por rol
-// NOTA: este rol proviene del JWT de Supabase, NO de WorkspaceMember.
-// Los roles de workspace se verifican a nivel de servicio tras consultar Prisma.
-// ==========================================
-
-export function permissionMiddleware(requiredRole = 'member') {
-  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    const userRole = req.user?.role;
-
-    if (!userRole) {
-      return res.status(403).json({
-        error: 'Insufficient permissions',
-        detail: 'User role not found in token',
-      });
-    }
-
-    const roleHierarchy = ['guest', 'member', 'admin', 'owner'];
-    const userIndex = roleHierarchy.indexOf(userRole);
-    const requiredIndex = roleHierarchy.indexOf(requiredRole);
-
-    if (userIndex === -1 || requiredIndex > userIndex) {
-      return res.status(403).json({
-        error: 'Insufficient permissions',
-        required_role: requiredRole,
-        current_role: userRole,
-      });
-    }
-
-    next();
-  };
-}

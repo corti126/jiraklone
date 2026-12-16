@@ -19,7 +19,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { JwksClient } from 'jwks-rsa';
 import { sign } from 'jsonwebtoken';
 import { generateKeyPairSync } from 'crypto';
-import { authMiddleware, permissionMiddleware, resolveSupabaseIssuer } from '../middleware/auth';
+import { authMiddleware, resolveSupabaseIssuer } from '../middleware/auth';
 
 // ==========================================
 // Par de claves ES256 de prueba
@@ -222,44 +222,6 @@ describe('authMiddleware', () => {
 
     expect(next).toHaveBeenCalled();
     expect(req.user?.role).toBe('admin');
-  });
-});
-
-// ==========================================
-// Tests de permissionMiddleware
-// ==========================================
-
-describe('permissionMiddleware', () => {
-  it('permite acceso cuando el rol cumple el requerido', () => {
-    const req: any = { user: { role: 'owner' } };
-    const res = makeMockRes();
-    const next = makeMockNext();
-
-    permissionMiddleware('admin')(req, res, next);
-
-    expect(next).toHaveBeenCalled();
-  });
-
-  it('deniega acceso cuando el rol es insuficiente', () => {
-    const req: any = { user: { role: 'member' } };
-    const res = makeMockRes();
-    const next = makeMockNext();
-
-    permissionMiddleware('admin')(req, res, next);
-
-    expect(res.status).toHaveBeenCalledWith(403);
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('deniega acceso cuando no hay rol', () => {
-    const req: any = { user: {} };
-    const res = makeMockRes();
-    const next = makeMockNext();
-
-    permissionMiddleware('member')(req, res, next);
-
-    expect(res.status).toHaveBeenCalledWith(403);
-    expect(next).not.toHaveBeenCalled();
   });
 });
 
