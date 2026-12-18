@@ -3,7 +3,7 @@
 /** Componentes visuales base de JiraKlone (clases tf-* de app/globals.css). */
 import { CSSProperties, ReactNode, RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { isMissingOrForbidden, Label, PersonRef, personName, Priority, PRIORITY_LABEL } from '../lib/api';
+import { dueState, formatDue, isMissingOrForbidden, Label, PersonRef, personName, Priority, PRIORITY_LABEL } from '../lib/api';
 
 export type IconName =
   | 'home' | 'grid' | 'board' | 'users' | 'bell' | 'logout' | 'plus' | 'search' | 'x' | 'menu'
@@ -73,6 +73,14 @@ export function PriorityTag({ value, showLabel = true }: { value: Priority; show
       {showLabel && PRIORITY_LABEL[value]}
     </span>
   );
+}
+
+/** Fecha de vencimiento: roja si está vencida, ámbar si vence hoy. */
+export function DueChip({ due, today }: { due?: string | null; today?: string }) {
+  const state = dueState(due, today);
+  if (!due || !state) return null;
+  const text = state === 'overdue' ? `Vencida · ${formatDue(due)}` : state === 'today' ? 'Vence hoy' : formatDue(due);
+  return <span className={`tf-chip tf-due tf-due-${state}`} title={`Vence el ${formatDue(due)}`}><Icon name="clock" size={12} />{text}</span>;
 }
 
 export function LabelChip({ label }: { label: Label }) {

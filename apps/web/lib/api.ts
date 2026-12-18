@@ -175,6 +175,7 @@ export interface Issue {
   priority: Priority;
   is_active?: boolean;
   resolved_at?: string | null;
+  due_date?: string | null; // ISO; el día es lo que importa (columna DATE)
   createdAt?: string;
   updatedAt?: string;
 }
@@ -201,8 +202,22 @@ export interface WorkspaceSummary {
   by_priority: Record<Priority, number>;
   projects: (Project & { total: number; done: number })[];
   my_issues: { id: string; key: string; title: string; priority: Priority; project_id: string; status: string | null }[];
+  due?: { id: string; key: string; title: string; priority: Priority; project_id: string; assignee_id: string | null; due_date: string }[]; // opcional: API anterior al vencimiento
   activity: Activity[];
 }
+
+/** Fecha local del usuario como YYYY-MM-DD (no UTC: "hoy" es el día del usuario). */
+export function localDay(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+/** Estado de un vencimiento respecto de hoy. Acepta "YYYY-MM-DD" o ISO completo. */
+export function dueState(due?: string | null, today = localDay()): 'overdue' | 'today' | 'upcoming' | null {
+  if (!due) return null;
+  const day = due.slice(0, 10);
+  return day < today ? 'overdue' : day === today ? 'today' : 'upcoming';
+}
+/** "18 dic" para mostrar un vencimiento (se lee como fecha, sin zona horaria). */
+export const formatDue = (due: string) => new Date(`${due.slice(0, 10)}T12:00:00`).toLocaleDateString('es', { day: 'numeric', month: 'short' });
 
 export const PRIORITIES: Priority[] = ['urgent', 'high', 'medium', 'low'];
 export const PRIORITY_LABEL: Record<Priority, string> = { urgent: 'Urgente', high: 'Alta', medium: 'Media', low: 'Baja' };

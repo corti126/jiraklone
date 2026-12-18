@@ -69,7 +69,7 @@ const MAX_DESCRIPTION = 20000;
 
 /** Tipos y longitudes de los campos editables. Devuelve el error 400 o null. */
 function invalidIssueFields(body: Record<string, unknown>, creating: boolean): { error: string; detail: string } | null {
-  const { title, description, story_point, is_active, resolved_at } = body;
+  const { title, description, story_point, is_active, resolved_at, due_date } = body;
   if (creating || title !== undefined) {
     if (typeof title !== 'string' || title.trim().length === 0) {
       return { error: 'Title is required', detail: 'Provide a valid issue title' };
@@ -89,7 +89,17 @@ function invalidIssueFields(body: Record<string, unknown>, creating: boolean): {
   if (resolved_at !== undefined && resolved_at !== null && (typeof resolved_at !== 'string' || Number.isNaN(Date.parse(resolved_at)))) {
     return { error: 'Invalid resolved_at', detail: 'Must be an ISO date string or null' };
   }
+  if (due_date !== undefined && due_date !== null && toDueDate(due_date) === null) {
+    return { error: 'Invalid due_date', detail: 'Must be a YYYY-MM-DD date or null' };
+  }
   return null;
+}
+
+/** "YYYY-MM-DD" válido → Date a medianoche UTC (columna DATE); cualquier otra cosa → null. */
+export function toDueDate(v: unknown): Date | null {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v ? null : d; // rechaza 2026-02-30
 }
 
 function extractParamId(req: Request, paramName: string): string | undefined {
@@ -141,6 +151,7 @@ router.post(
         parent_issue_id,
         epic_id,
         story_point,
+        due_date,
       } = req.body;
 
       const invalidCreate = invalidIssueFields(req.body ?? {}, true);
@@ -282,6 +293,7 @@ router.post(
               parent_issue_id: parent_issue_id || null,
               epic_id: epic_id || null,
               story_point: story_point || 0,
+              due_date: due_date ? toDueDate(due_date) : null,
               is_active: true,
               created_by_id: requesterUserId,
               // FK compuesta (project_id, workspace_id) -> project: el proyecto ya se
@@ -302,6 +314,7 @@ router.post(
               story_point: true,
               is_active: true,
               resolved_at: true,
+      due_date: true,
               created_by_id: true,
               createdAt: true,
               updatedAt: true,
@@ -428,6 +441,7 @@ router.get(
             story_point: true,
             is_active: true,
             resolved_at: true,
+      due_date: true,
             created_by_id: true,
             createdAt: true,
             updatedAt: true,
@@ -512,6 +526,7 @@ router.get(
           story_point: true,
           is_active: true,
           resolved_at: true,
+      due_date: true,
           created_by_id: true,
           createdAt: true,
           updatedAt: true,
@@ -588,6 +603,7 @@ router.patch(
         story_point,
         is_active,
         resolved_at,
+        due_date,
       } = req.body;
 
       if (!workspaceId || !projectId || !issueId || !requesterUserId || !requesterRole) {
@@ -755,6 +771,7 @@ router.patch(
             is_active: is_active !== undefined ? is_active : undefined,
             // Date: Prisma solo acepta ISO completo como string; "2020-01-01" pasaría la validación y fallaría.
             resolved_at: resolved_at !== undefined ? (resolved_at === null ? null : new Date(resolved_at)) : undefined,
+            due_date: due_date !== undefined ? (due_date === null ? null : toDueDate(due_date)) : undefined,
           },
           select: {
             id: true,
@@ -770,6 +787,7 @@ router.patch(
             story_point: true,
             is_active: true,
             resolved_at: true,
+      due_date: true,
             updatedAt: true,
           },
         });

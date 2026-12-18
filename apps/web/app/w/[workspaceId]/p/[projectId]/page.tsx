@@ -5,7 +5,7 @@ import { FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState 
 import { AppShell } from '../../../../../components/AppShell';
 import { IssueDrawer } from '../../../../../components/IssueDrawer';
 import { ProjectSettings } from '../../../../../components/ProjectSettings';
-import { Avatar, Empty, ErrorAlert, Icon, LabelChip, LoadFailure, PriorityTag, Skeleton } from '../../../../../components/tf';
+import { Avatar, DueChip, Empty, ErrorAlert, Icon, LabelChip, LoadFailure, PriorityTag, Skeleton } from '../../../../../components/tf';
 import { useAuthContext } from '../../../../../hooks/AuthContext';
 import {
   apiFetch, canEditIssues, canManage, canMoveIssues, Issue, Label, Member, Priority, PRIORITIES, PRIORITY_LABEL, Status,
@@ -386,6 +386,7 @@ function BoardPage() {
                         <div className="tf-issue-meta">
                           <span className="tf-key">{project?.project_key}-{issue.issue_number}</span>
                           <PriorityTag value={issue.priority} showLabel={false} />
+                          <DueChip due={issue.due_date} />
                           <span className="push"><Avatar person={memberOf(issue.assignee_id)} /></span>
                         </div>
                         {movable && statuses.length > 1 && (

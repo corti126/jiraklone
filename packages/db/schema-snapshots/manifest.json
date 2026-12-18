@@ -9,6 +9,14 @@
       "sha256_migracion": "cedd66d6eff88a36a8bc3ead805da8f89ef59ddc75519d1338809bc6a37454ae",
       "sha256_snapshot": "df83c0d7addd8062f02cf89dce3edfa047e878de4faaefc789e351db5b1fbd16",
       "sellada": "2026-12-14T21:14:01.094Z"
+    },
+    {
+      "migracion": "20261218174745_agregar_due_date",
+      "snapshot": "20261218174745_agregar_due_date.prisma",
+      "creada": "2026-12-18T17:47:47.311Z",
+      "sha256_migracion": "15bff95a0636fa915c760750ed203e3f7cc7dbe0a13d7211fed3982c39e0b731",
+      "sha256_snapshot": "b5d865c8882f25547520737ff6d2f076ae678e54ce64eccd62148c724e322637",
+      "sellada": "2026-12-18T17:53:21.600Z"
     }
   ]
 }

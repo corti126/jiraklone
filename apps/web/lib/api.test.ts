@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { translateApiError, translateAuthError } from './api';
+import { dueState, localDay, translateApiError, translateAuthError } from './api';
 
 describe('translateApiError', () => {
   it('traduce por el campo error de la API', () => {
@@ -36,5 +36,16 @@ describe('translateAuthError', () => {
     expect(translateAuthError('User already registered')).toBe('Ya existe una cuenta con ese email. Iniciá sesión.');
     expect(translateAuthError('For security purposes, you can only request this after 30 seconds.')).toBe('Demasiados intentos. Esperá un momento y probá de nuevo.');
     expect(translateAuthError('something unexpected')).toBe('No se pudo completar la operación. Probá de nuevo.');
+  });
+});
+
+describe('dueState / localDay', () => {
+  it('compara contra el día local, no UTC', () => {
+    expect(localDay(new Date(2026, 11, 18, 23, 30))).toBe('2026-12-18'); // 23:30 local sigue siendo el 18
+    const today = '2026-12-18';
+    expect(dueState('2026-12-17T00:00:00.000Z', today)).toBe('overdue');
+    expect(dueState('2026-12-18', today)).toBe('today');
+    expect(dueState('2026-12-19', today)).toBe('upcoming');
+    expect(dueState(null, today)).toBeNull();
   });
 });

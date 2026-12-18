@@ -365,6 +365,11 @@ export function IssueDrawer({ issue, projectKey, base, role, userId, statuses, m
               </select>
             </div>
             <div className="tf-field">
+              <label className="tf-label" htmlFor="issue-due">Vencimiento</label>
+              <input id="issue-due" type="date" className="tf-input" value={issue.due_date?.slice(0, 10) ?? ''} disabled={!editable || locked}
+                onChange={(e) => patch({ due_date: e.target.value || null }, e.target.value ? 'Vencimiento guardado' : 'Vencimiento quitado')} />
+            </div>
+            <div className="tf-field">
               <label className="tf-label" htmlFor="issue-assignee">Responsable</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Avatar person={memberOf(issue.assignee_id)} />

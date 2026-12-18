@@ -117,7 +117,10 @@ router.get('/summary', authMiddleware, workspaceMemberMiddleware('GUEST'), async
     const activeIssues = { workspace_id: workspaceId, is_active: true, project: { is_active: true } };
     // Totales con groupBy (exactos sin importar cuántos issues haya); solo las filas
     // de "mis issues" se traen completas, con límite.
-    const [projects, statuses, groups, mineRows, activity, members] = await Promise.all([
+    // Vencimientos: atrasados y los de los próximos 8 días (margen para cualquier zona horaria);
+    // la web decide qué es "hoy" con la fecha local del usuario.
+    const horizon = new Date(Date.now() + 8 * 86_400_000);
+    const [projects, statuses, groups, mineRows, activity, members, dueRows] = await Promise.all([
       prisma.project.findMany({
         where: { workspace_id: workspaceId, is_active: true },
         orderBy: { createdAt: 'desc' },
@@ -146,6 +149,12 @@ router.get('/summary', authMiddleware, workspaceMemberMiddleware('GUEST'), async
         select: { id: true, action: true, entity_type: true, issue_id: true, changed_fields: true, old_values: true, createdAt: true, actor: actorSelect },
       }),
       prisma.workspaceMember.count({ where: { workspace_id: workspaceId, is_active: true } }),
+      prisma.issue.findMany({
+        where: { ...activeIssues, due_date: { not: null, lte: horizon } },
+        orderBy: { due_date: 'asc' },
+        take: 200,
+        select: { id: true, issue_number: true, title: true, priority: true, project_id: true, status_id: true, assignee_id: true, due_date: true },
+      }),
     ]);
 
     const statusName = new Map(statuses.map((st) => [st.id, st.name]));
@@ -176,11 +185,19 @@ router.get('/summary', authMiddleware, workspaceMemberMiddleware('GUEST'), async
         project_id: i.project_id, status: i.status_id ? statusName.get(i.status_id) ?? null : null,
       }));
 
+    const due = dueRows
+      .filter((i) => !isDone(i.status_id))
+      .map((i) => ({
+        id: i.id, key: `${keyOf.get(i.project_id) ?? '?'}-${i.issue_number}`, title: i.title, priority: i.priority,
+        project_id: i.project_id, assignee_id: i.assignee_id, due_date: i.due_date!.toISOString().slice(0, 10),
+      }));
+
     return res.json({
       totals: { projects: projects.length, issues: total, open: total - done, done, members, assigned_to_me: assignedOpen },
       by_priority: byPriority,
       projects: projects.map((p) => ({ ...p, ...(perProject.get(p.id) ?? { total: 0, done: 0 }) })),
       my_issues: mine,
+      due,
       activity,
     });
   } catch (error) {

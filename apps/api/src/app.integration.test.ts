@@ -120,6 +120,10 @@ const fakeDb = vi.hoisted(() => {
           ? norm(value) === norm(expected.equals)
           : norm(value).includes(norm(expected.contains as string));
       }
+      if (isPlainObject(expected) && expected.not === null && expected.lte instanceof Date) {
+        const v = row[key];
+        return v instanceof Date && v <= expected.lte;
+      }
       if (isPlainObject(expected)) {
         throw new Error(`fakeDb: filtro no soportado ${model}.${key}=${JSON.stringify(expected)}`);
       }
@@ -1316,6 +1320,18 @@ describe('Actividad y resumen del workspace', () => {
     expect((res.body.my_issues as { key: string }[]).map((i) => i.key)).toEqual(['A-1']);
     expect((res.body.by_priority as Record<string, number>).urgent).toBe(1);
     expect((await api('GET', `/api/workspaces/${ID.wsB}/summary`, { user: USERS.memberA })).status).toBe(403);
+  });
+
+  it('due_date: se fija y borra por PATCH, valida el formato y aparece en due del summary', async () => {
+    const url = `/api/workspaces/${ID.wsA}/projects/${ID.projA}/issues/${ID.issueA1}`;
+    expect((await api('PATCH', url, { user: USERS.memberA, body: { due_date: '2026-02-30' } })).status).toBe(400);
+    const set = await api('PATCH', url, { user: USERS.memberA, body: { due_date: '2026-01-05' } });
+    expect(set.status).toBe(200);
+    expect(issueRow(ID.issueA1)!.due_date).toEqual(new Date('2026-01-05T00:00:00Z'));
+    const sum = await api('GET', `/api/workspaces/${ID.wsA}/summary`, { user: USERS.memberA });
+    expect((sum.body.due as { key: string; due_date: string }[])).toEqual([expect.objectContaining({ key: 'A-1', due_date: '2026-01-05' })]);
+    expect((await api('PATCH', url, { user: USERS.memberA, body: { due_date: null } })).status).toBe(200);
+    expect(issueRow(ID.issueA1)!.due_date).toBeNull();
   });
 
   it('búsqueda de issues por título (sin distinguir mayúsculas)', async () => {

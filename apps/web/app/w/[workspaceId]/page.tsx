@@ -4,10 +4,10 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from '../../../components/AppShell';
-import { Avatar, Empty, Icon, LoadFailure, Modal, PriorityTag, RoleChip, Skeleton } from '../../../components/tf';
+import { Avatar, DueChip, Empty, Icon, LoadFailure, Modal, PriorityTag, RoleChip, Skeleton } from '../../../components/tf';
 import { useAuthContext } from '../../../hooks/AuthContext';
 import {
-  ApiError, apiFetch, canManage, describeActivity, personName, PRIORITIES, PRIORITY_LABEL, timeAgo, WorkspaceSummary,
+  ApiError, apiFetch, canManage, describeActivity, dueState, formatDue, localDay, personName, PRIORITIES, PRIORITY_LABEL, timeAgo, WorkspaceSummary,
 } from '../../../lib/api';
 
 const PRIO_COLOR = { urgent: 'var(--p-urgent)', high: 'var(--p-high)', medium: 'var(--p-medium)', low: 'var(--p-low)' } as const;
@@ -83,6 +83,11 @@ export default function WorkspacePage() {
   });
 
   const t = summary?.totals;
+  const today = localDay();
+  // ?? []: una API anterior al campo due no debe romper la página.
+  const due = summary ? summary.due ?? [] : undefined;
+  const overdue = due?.filter((i) => dueState(i.due_date, today) === 'overdue');
+  const dueToday = due?.filter((i) => dueState(i.due_date, today) === 'today');
   const openByPrio = summary ? PRIORITIES.map((p) => [p, summary.by_priority[p] ?? 0] as const) : [];
   const openTotal = openByPrio.reduce((a, [, n]) => a + n, 0);
 
@@ -106,9 +111,11 @@ export default function WorkspacePage() {
 
 
       <div className="tf-grid tf-grid-stats" style={{ marginBottom: 16 }}>
-        <Stat icon="folder" label="Proyectos" value={t?.projects} />
-        <Stat icon="clock" label="Issues abiertos" value={t?.open} sub={t ? `${t.issues} en total` : undefined} />
+        <Stat icon="alert" label="Vencidas" value={overdue?.length} sub="Requieren atención" tone={overdue?.length ? 'danger' : undefined} />
+        <Stat icon="clock" label="Para hoy" value={dueToday?.length} sub="Vencen hoy" />
+        <Stat icon="board" label="Issues abiertos" value={t?.open} sub={t ? `${t.issues} en total` : undefined} />
         <Stat icon="check" label="Completados" value={t?.done} sub={t && t.issues ? `${Math.round((t.done / t.issues) * 100)}% del total` : undefined} />
+        <Stat icon="folder" label="Proyectos" value={t?.projects} />
         <Stat icon="user" label="Asignados a mí" value={t?.assigned_to_me} sub={t ? `${t.members} miembro${t.members === 1 ? '' : 's'}` : undefined} />
       </div>
 
@@ -133,6 +140,20 @@ export default function WorkspacePage() {
                 </Link>
               );
             })}
+          </section>
+
+          <section className="tf-card">
+            <div className="tf-card-head"><h2 id="vencimientos" tabIndex={-1}>Vencimientos</h2><span className="tf-faint">{due?.length ?? ''}</span></div>
+            {!summary && <div className="tf-card-body"><Skeleton h={14} /></div>}
+            {due?.length === 0 && <Empty icon="clock" title="Nada por vencer"><p className="tf-faint">Los issues abiertos con fecha vencida o de los próximos días aparecen acá.</p></Empty>}
+            {due?.map((i) => (
+              <Link key={i.id} href={`/w/${workspaceId}/p/${i.project_id}?issue=${i.id}`} className="tf-list-row">
+                <PriorityTag value={i.priority} showLabel={false} />
+                <span className="tf-key">{i.key}</span>
+                <span className="grow">{i.title}</span>
+                <DueChip due={i.due_date} today={today} />
+              </Link>
+            ))}
           </section>
 
           <section className="tf-card">
@@ -243,9 +264,9 @@ function suggestKey(name: string) {
   return name.replace(/[^a-zA-Z0-9 ]/g, '').split(' ').filter(Boolean).map((w) => w[0]).join('').toUpperCase().replace(/^[0-9]+/, '').slice(0, 5); // la clave no puede empezar con número
 }
 
-function Stat({ icon, label, value, sub }: { icon: 'folder' | 'clock' | 'check' | 'user'; label: string; value?: number; sub?: string }) {
+function Stat({ icon, label, value, sub, tone }: { icon: 'folder' | 'clock' | 'check' | 'user' | 'alert' | 'board'; label: string; value?: number; sub?: string; tone?: 'danger' }) {
   return (
-    <div className="tf-card tf-stat">
+    <div className={`tf-card tf-stat${tone ? ` tf-stat-${tone}` : ''}`}>
       <div className="tf-stat-label"><Icon name={icon} size={14} />{label}</div>
       <div className="tf-stat-value">{value ?? <Skeleton h={30} w={50} />}</div>
       {sub && <div className="tf-stat-sub">{sub}</div>}

@@ -209,6 +209,7 @@ model Issue {
 
   is_active                 Boolean     @default(true)
   resolved_at               DateTime?   @db.Timestamptz(3)
+  due_date                  DateTime?   @db.Date                    // Fecha de vencimiento (día, sin hora)
 
   created_by_id             String?     @db.Uuid                    // FK opcional a Profile (quién creó el issue)
   createdAt                 DateTime    @default(now()) @db.Timestamptz(3)

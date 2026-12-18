@@ -142,7 +142,7 @@ a.tf-card:hover { border-color: #c7c9f5; box-shadow: var(--shadow); transform: t
 
 .tf-grid { display: grid; gap: 16px; }
 .tf-grid-cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
-.tf-grid-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tf-grid-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tf-grid-2 { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; }
 
 .tf-stat { padding: 16px 18px; }
@@ -444,3 +444,10 @@ a.tf-list-row:hover { background: var(--surface-2); }
 [data-theme="dark"] .tf-prio-bars i { background: #4a5161; }
 [data-theme="dark"] .tf-btn-danger { border-color: #7a2e28; }
 [data-theme="dark"] a.tf-card:hover, [data-theme="dark"] .tf-issue:hover { border-color: #4b4d8f; }
+
+/* ---------- Vencimientos ---------- */
+.tf-due { gap: 4px; }
+.tf-due-overdue { color: var(--danger); background: var(--danger-soft); }
+.tf-due-today { color: #b54708; background: #fffaeb; }
+[data-theme="dark"] .tf-due-today { color: #fdb022; background: #2b2110; }
+.tf-stat-danger .tf-stat-value { color: var(--danger); }

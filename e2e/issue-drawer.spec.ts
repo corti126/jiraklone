@@ -219,6 +219,16 @@ test('kanban: "Mover a" mueve sin arrastrar, mantiene el foco y lo anuncia', asy
   await expect(page.getByRole('dialog', { name: 'Issue SIM-1' })).toBeVisible();
 });
 
+test('panel de issue: fijar vencimiento lo guarda y la tarjeta lo muestra', async ({ page }) => {
+  const calls = await mockApi(page);
+  const drawer = await openDrawer(page);
+  await drawer.getByLabel('Vencimiento').fill('2020-01-15');
+  await expect(drawer.getByText('Vencimiento guardado')).toBeVisible();
+  expect(calls.patch).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('article', { name: /SIM-1/ }).getByText(/Vencida/)).toBeVisible();
+});
+
 test('sidebar: "Nueva tarea" abre el alta rápida del proyecto y limpia ?new=1', async ({ page }) => {
   await mockApi(page);
   await page.goto(`/w/${W}/p/${P}`);
