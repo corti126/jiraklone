@@ -37,7 +37,7 @@ async function mockApi(page: Page, opts: { delayComment?: number; failTitle?: bo
     if (path === '/api/workspaces' && m === 'POST') return json(route, { error: 'Invalid name', detail: 'Max 100 characters' }, 400);
     if (path === `${ws}/projects` && m === 'POST') return json(route, { error: 'Invalid project key', detail: 'x' }, 400);
     if (path === `${ws}/summary`) {
-      return json(route, { totals: { projects: 1, issues: 1, open: 1, done: 0, members: 1, assigned_to_me: 0 }, by_priority: {}, projects: [], my_issues: [], activity: [] });
+      return json(route, { totals: { projects: 1, issues: 1, open: 1, done: 0, members: 1, assigned_to_me: 0 }, by_priority: {}, projects: [{ id: P, name: 'Proyecto simulado', project_key: 'SIM', total: 1, done: 0 }], my_issues: [], activity: [] });
     }
     if (path === '/api/workspaces') return json(route, { workspaces: [{ id: W, name: 'WS simulado', slug: 'ws', user_role: 'OWNER' }] });
     if (path === ws) return json(route, { workspace: { name: 'WS simulado' }, user_role: 'OWNER' });
@@ -217,6 +217,16 @@ test('kanban: "Mover a" mueve sin arrastrar, mantiene el foco y lo anuncia', asy
   // Espacio abre el panel desde la tarjeta
   await page.keyboard.press(' ');
   await expect(page.getByRole('dialog', { name: 'Issue SIM-1' })).toBeVisible();
+});
+
+test('sidebar: "Nueva tarea" abre el alta rápida del proyecto y limpia ?new=1', async ({ page }) => {
+  await mockApi(page);
+  await page.goto(`/w/${W}/p/${P}`);
+  const nav = page.getByRole('navigation', { name: 'Navegación principal' });
+  await expect(nav.getByRole('link', { name: /Proyecto simulado/ })).toContainText('1'); // contador de abiertos
+  await page.getByRole('link', { name: 'Nueva tarea' }).click();
+  await expect(page.getByTestId('column-To Do').getByLabel('Título del nuevo issue')).toBeVisible();
+  await expect(page).not.toHaveURL(/new=1/);
 });
 
 test('kanban: si falla el movimiento la tarjeta vuelve y el error nombra el issue', async ({ page }) => {

@@ -9,9 +9,16 @@ export const metadata: Metadata = { applicationName: 'JiraKlone' };
 
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 
+const THEME_SCRIPT = "try{var t=localStorage.getItem('theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.dataset.theme=t}catch(e){}";
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="es">
+    // suppressHydrationWarning: el script de abajo pone data-theme antes de hidratar.
+    <html lang="es" suppressHydrationWarning>
+      <head>
+        {/* Aplica el tema guardado (o el del sistema) antes del primer pintado, sin parpadeo. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body>
         <Providers>{children}</Providers>
       </body>

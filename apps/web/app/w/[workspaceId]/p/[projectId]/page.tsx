@@ -229,6 +229,17 @@ function BoardPage() {
   const editable = canEditIssues(role);
   const movable = canMoveIssues(role);
 
+  // ?new=1 (botón "Nueva tarea" del sidebar): abre el alta rápida en la primera columna y limpia la URL.
+  const wantsNew = searchParams.get('new') === '1';
+  useEffect(() => {
+    if (!wantsNew || !role || statuses.length === 0) return;
+    if (editable) setQuickAdd({ col: statuses[0].id, title: '', priority: 'medium' });
+    const q = new URLSearchParams(searchParams.toString());
+    q.delete('new');
+    const qs = q.toString();
+    router.replace(qs ? `?${qs}` : window.location.pathname, { scroll: false });
+  }, [wantsNew, role, statuses, editable, searchParams, router]);
+
   return (
     <AppShell
       workspaceId={workspaceId}

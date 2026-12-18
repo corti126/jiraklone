@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthContext } from '../hooks/AuthContext';
-import { apiFetch, Notification, Project, timeAgo, Workspace } from '../lib/api';
-import { Avatar, Icon, useDocumentTitle } from './tf';
+import { apiFetch, Notification, timeAgo, Workspace, WorkspaceSummary } from '../lib/api';
+import { Avatar, Icon, LogoMark, useDocumentTitle } from './tf';
 
 export interface Crumb { href?: string; label: string }
 
@@ -24,8 +24,9 @@ export function AppShell({
   const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [projects, setProjects] = useState<Project[]>([]);
   const [projectsError, setProjectsError] = useState(false);
+  const [summary, setSummary] = useState<WorkspaceSummary | null>(null);
+  const [dark, setDark] = useState(false);
   const menuBtn = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -33,6 +34,13 @@ export function AppShell({
   }, [isLoading, token, router]);
 
   useEffect(() => { setNavOpen(false); }, [pathname]);
+  useEffect(() => { setDark(document.documentElement.dataset.theme === 'dark'); }, []);
+  const toggleTheme = () => {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.dataset.theme = next ? 'dark' : 'light';
+    try { localStorage.setItem('theme', next ? 'dark' : 'light'); } catch { /* modo privado: solo dura la sesión */ }
+  };
 
   // Título de pestaña desde las migas: lo más específico primero ("Proyecto · Workspace · JiraKlone").
   useDocumentTitle([...crumbs].reverse().map((c) => c.label).filter((l) => l && l !== '…').join(' · '));
@@ -50,19 +58,23 @@ export function AppShell({
     apiFetch<{ workspaces: Workspace[] }>('/api/workspaces').then((r) => setWorkspaces(r.workspaces)).catch(() => undefined);
   }, [token, navKey]);
 
+  // Proyectos y contadores salen del resumen del workspace: una sola petición por página.
   useEffect(() => {
-    if (!token || !workspaceId) { setProjects([]); return; }
+    if (!token || !workspaceId) { setSummary(null); return; }
     let cancelled = false; // al cambiar de workspace, ignorar la respuesta del anterior
-    apiFetch<{ projects: Project[] }>(`/api/workspaces/${workspaceId}/projects`)
-      .then((r) => { if (!cancelled) { setProjects(r.projects); setProjectsError(false); } })
-      .catch(() => { if (!cancelled) { setProjects([]); setProjectsError(true); } });
+    apiFetch<WorkspaceSummary>(`/api/workspaces/${workspaceId}/summary`)
+      .then((r) => { if (!cancelled) { setSummary(r); setProjectsError(false); } })
+      .catch(() => { if (!cancelled) { setSummary(null); setProjectsError(true); } });
     return () => { cancelled = true; };
   }, [token, workspaceId, navKey]);
 
   if (configError) return <main className="tf-center"><div className="tf-alert tf-alert-error">{configError}</div></main>;
   if (isLoading || !token) return <main className="tf-center"><div className="tf-spinner" role="status" aria-label="Cargando" /></main>;
 
+  const projects = summary?.projects ?? [];
   const me = user ? { id: user.id, email: user.email ?? '' } : null;
+  const currentProject = projects.find((p) => pathname?.startsWith(`/w/${workspaceId}/p/${p.id}`))?.id;
+  const count = (n?: number, what = '') => (n ? <span className="tf-nav-count">{n}{what && <span className="sr-only"> {what}</span>}</span> : null);
   const isActive = (href: string, exact = false) => !!(exact ? pathname === href : pathname?.startsWith(href));
   const navProps = (href: string, exact = false) => (isActive(href, exact)
     ? { className: 'tf-nav-item active', 'aria-current': 'page' as const }
@@ -72,7 +84,7 @@ export function AppShell({
     <div className={`tf-app${navOpen ? ' nav-open' : ''}`}>
       <a href="#contenido" className="tf-skip">Saltar al contenido</a>
       <aside className="tf-sidebar" id="tf-sidebar" aria-label="Barra lateral">
-        <Link href="/dashboard" className="tf-logo"><span className="tf-logo-mark">J</span>JiraKlone</Link>
+        <Link href="/dashboard" className="tf-logo"><LogoMark />JiraKlone</Link>
 
         {workspaces.length > 0 && (
           <div className="tf-ws-switch">
@@ -88,22 +100,43 @@ export function AppShell({
           </div>
         )}
 
+        {workspaceId && projects.length > 0 && (
+          // Sobre un proyecto crea ahí; si no, en el primero del workspace.
+          <Link href={`/w/${workspaceId}/p/${currentProject ?? projects[0].id}?new=1`} className="tf-btn tf-new-task"><Icon name="plus" />Nueva tarea</Link>
+        )}
+
         <nav className="tf-nav-scroll" aria-label="Navegación principal">
-          <Link href="/dashboard" {...navProps('/dashboard', true)}><Icon name="grid" />Workspaces</Link>
-          {workspaceId && (
+          {workspaceId ? (
             <>
-              <Link href={`/w/${workspaceId}`} {...navProps(`/w/${workspaceId}`, true)}><Icon name="home" />Resumen</Link>
-              <Link href={`/w/${workspaceId}/settings`} {...navProps(`/w/${workspaceId}/settings`)}><Icon name="users" />Miembros y labels</Link>
+              <div className="tf-nav-label">Mi trabajo</div>
+              <Link href={`/w/${workspaceId}`} {...navProps(`/w/${workspaceId}`, true)}><Icon name="home" />Inicio</Link>
+              <Link href={`/w/${workspaceId}#mis-tareas`} className="tf-nav-item"><Icon name="check" />Mis tareas{count(summary?.totals.assigned_to_me)}</Link>
+
               <div className="tf-nav-label">Proyectos</div>
               {projects.length === 0 && <span className="tf-nav-item" style={{ color: 'var(--sidebar-muted)' }}>{projectsError ? 'No se pudieron cargar' : 'Sin proyectos'}</span>}
-              {projects.map((p) => (
-                <Link key={p.id} href={`/w/${workspaceId}/p/${p.id}`} {...navProps(`/w/${workspaceId}/p/${p.id}`)} title={p.name}>
-                  <span className="tf-nav-key">{p.project_key}</span>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
-                </Link>
-              ))}
+              {projects.map((p) => {
+                return (
+                  <Link key={p.id} href={`/w/${workspaceId}/p/${p.id}`} {...navProps(`/w/${workspaceId}/p/${p.id}`)} title={p.name}>
+                    <span className="tf-nav-key">{p.project_key}</span>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
+                    {count(p.total - p.done, 'abiertos')}
+                  </Link>
+                );
+              })}
+
+              <div className="tf-nav-label">Equipo</div>
+              <Link href={`/w/${workspaceId}/settings#members-title`} {...navProps(`/w/${workspaceId}/settings`)}><Icon name="users" />Miembros{count(summary?.totals.members)}</Link>
+
+              <div className="tf-nav-label">Configuración</div>
+              <Link href={`/w/${workspaceId}/settings#labels-title`} className="tf-nav-item"><Icon name="tag" />Labels</Link>
+              <Link href="/dashboard" {...navProps('/dashboard', true)}><Icon name="grid" />Workspaces</Link>
             </>
+          ) : (
+            <Link href="/dashboard" {...navProps('/dashboard', true)}><Icon name="grid" />Workspaces</Link>
           )}
+          <button type="button" className="tf-nav-item tf-nav-btn" aria-pressed={dark} onClick={toggleTheme}>
+            <Icon name={dark ? 'sun' : 'moon'} />Modo oscuro
+          </button>
         </nav>
 
         <div className="tf-sidebar-foot">

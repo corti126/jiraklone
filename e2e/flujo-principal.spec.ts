@@ -94,7 +94,7 @@ test.describe('Flujo principal', () => {
     await expect(page).not.toHaveURL(/[?&]issue=/);
 
     // Resumen del workspace con datos
-    await page.getByRole('link', { name: 'Resumen' }).click();
+    await page.getByRole('link', { name: 'Inicio', exact: true }).click();
     await expect(page).toHaveURL(/\/w\/[0-9a-f-]{36}$/);
     const projects = page.locator('section', { has: page.getByRole('heading', { name: 'Proyectos' }) });
     await expect(projects.getByRole('link', { name: /Proyecto E2E/ })).toBeVisible();
@@ -104,7 +104,7 @@ test.describe('Flujo principal', () => {
     await shot(page, '4-resumen-workspace');
 
     // Labels: crear en "Miembros y labels" y asignar desde el detalle del issue
-    await page.getByRole('link', { name: 'Miembros y labels' }).click();
+    await page.getByRole('link', { name: /^Miembros/ }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Miembros y labels');
     await expect(page.getByRole('table')).toContainText('Propietario');
     await page.getByLabel('Nombre de la label').fill('Bug');
@@ -175,7 +175,7 @@ test.describe('Flujo principal', () => {
     await shot(page, '5-resumen-mobile');
     await menuBtn.click();
     await expect(menuBtn).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('navigation', { name: 'Navegación principal' }).getByRole('link', { name: 'Resumen' })).toBeInViewport();
+    await expect(page.getByRole('navigation', { name: 'Navegación principal' }).getByRole('link', { name: 'Inicio', exact: true })).toBeInViewport();
     await expect.poll(async () => (await sidebar.boundingBox())?.x).toBe(0);
     await page.screenshot({ path: 'e2e/capturas/6-menu-mobile.png' });
     // Escape cierra el menú y devuelve el foco al botón que lo abrió

@@ -394,3 +394,53 @@ a.tf-list-row:hover { background: var(--surface-2); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* ---------- Sidebar: secciones, contadores, nueva tarea ---------- */
+.tf-new-task { margin: 2px 0 8px; height: 36px; }
+.tf-nav-count {
+  margin-left: auto; flex: 0 0 auto; min-width: 20px; padding: 0 6px; border-radius: 10px; text-align: center;
+  background: #2f3240; color: #d4d7e1; font-size: 11px; font-weight: 650; line-height: 18px;
+}
+.tf-nav-btn { width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; margin-top: 8px; }
+
+/* ---------- Modo oscuro (data-theme lo pone el script de app/layout.tsx) ---------- */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1115;
+  --surface: #171a21;
+  --surface-2: #1f232c;
+  --border: #2a2f3a;
+  --border-strong: #3a404d;
+  --border-control: #737c8f; /* ≥3:1 sobre --surface y --bg */
+  --text: #e7e9ee;
+  --text-2: #b6bcc8;
+  --text-3: #a0a8b6; /* ≥6:1 sobre --surface */
+  --text-4: #5d6576;
+  --accent-soft: #24254a;
+  --danger: #f97066;
+  --danger-soft: #2b1715;
+  --success: #47cd89;
+  --success-soft: #10251a;
+  --sidebar: #0b0c10;
+  --sidebar-2: #181a21;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
+  --shadow: 0 4px 12px rgba(0, 0, 0, .45);
+  --shadow-lg: 0 20px 40px rgba(0, 0, 0, .6);
+  --p-urgent: #f97066;
+  --p-high: #fdb022;
+  --p-medium: #a5a6ff;
+  --p-low: #98a2b3;
+}
+:where([data-theme="dark"]) a { color: #a5a6ff; } /* --accent queda en ~3:1 sobre fondo oscuro; :where no le gana a .tf-btn */
+[data-theme="dark"] .tf-topbar { background: rgba(15, 17, 21, .88); }
+[data-theme="dark"] .tf-drawer-side { background: var(--surface-2); }
+[data-theme="dark"] .tf-skel { background: linear-gradient(90deg, #1f232c 25%, #272c36 50%, #1f232c 75%); background-size: 200% 100%; }
+[data-theme="dark"] .tf-alert-error, [data-theme="dark"] .tf-link-danger { color: #fda29b; border-color: #5c2420; }
+[data-theme="dark"] .tf-alert-ok, [data-theme="dark"] .tf-save-state { color: #75e0a7; border-color: #1d4d33; }
+[data-theme="dark"] .tf-alert-info { color: #c7c9f5; border-color: #34366b; }
+[data-theme="dark"] .tf-role-OWNER { background: #2c1f4a; color: #d6bbfb; }
+[data-theme="dark"] .tf-role-ADMIN { color: #c7c9f5; }
+[data-theme="dark"] .tf-role-MEMBER { color: #75e0a7; }
+[data-theme="dark"] .tf-prio-bars i { background: #4a5161; }
+[data-theme="dark"] .tf-btn-danger { border-color: #7a2e28; }
+[data-theme="dark"] a.tf-card:hover, [data-theme="dark"] .tf-issue:hover { border-color: #4b4d8f; }

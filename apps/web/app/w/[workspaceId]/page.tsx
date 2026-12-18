@@ -136,7 +136,7 @@ export default function WorkspacePage() {
           </section>
 
           <section className="tf-card">
-            <div className="tf-card-head"><h2>Mis issues abiertos</h2></div>
+            <div className="tf-card-head"><h2 id="mis-tareas" tabIndex={-1}>Mis issues abiertos</h2></div>
             {!summary && <div className="tf-card-body"><Skeleton h={14} /></div>}
             {summary?.my_issues.length === 0 && <Empty icon="check" title="Nada asignado a vos"><p className="tf-faint">Cuando te asignen un issue aparece acá.</p></Empty>}
             {summary?.my_issues.map((i) => (

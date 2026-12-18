@@ -1,13 +1,13 @@
 'use client';
 
 /** Componentes visuales base de JiraKlone (clases tf-* de app/globals.css). */
-import { CSSProperties, ReactNode, RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { CSSProperties, ReactNode, RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { isMissingOrForbidden, Label, PersonRef, personName, Priority, PRIORITY_LABEL } from '../lib/api';
 
 export type IconName =
   | 'home' | 'grid' | 'board' | 'users' | 'bell' | 'logout' | 'plus' | 'search' | 'x' | 'menu'
-  | 'check' | 'clock' | 'folder' | 'activity' | 'tag' | 'trash' | 'user' | 'alert' | 'settings';
+  | 'check' | 'clock' | 'folder' | 'activity' | 'tag' | 'trash' | 'user' | 'alert' | 'settings' | 'moon' | 'sun';
 
 const PATHS: Record<IconName, string> = {
   home: 'M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z',
@@ -28,6 +28,8 @@ const PATHS: Record<IconName, string> = {
   trash: 'M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6',
   user: 'M20 21v-1a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v1M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   alert: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+  moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
+  sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
   settings: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
 };
 
@@ -241,6 +243,20 @@ export function useConfirm() {
 }
 
 /** Título de la pestaña: las páginas son de cliente y un title de metadata pisaría este tras hidratar. */
+/** Marca de JiraKlone: columnas de tablero cuya última se curva en una J. Misma figura que app/icon.svg (favicon). */
+export function LogoMark({ size = 28 }: { size?: number }) {
+  const id = useId(); // un degradé por instancia: varios logos en la página no comparten id
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" style={{ flex: '0 0 auto' }}>
+      <defs><linearGradient id={id} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#6e6ef0" /><stop offset="1" stopColor="#a855f7" /></linearGradient></defs>
+      <rect width="32" height="32" rx="8" fill={`url(#${id})`} />
+      <rect x="7" y="7.5" width="4" height="7" rx="1.5" fill="#fff" fillOpacity=".75" />
+      <rect x="13" y="7.5" width="4" height="11" rx="1.5" fill="#fff" fillOpacity=".9" />
+      <path d="M21 9.5v8.5a5 5 0 0 1-5 5h-6.5" fill="none" stroke="#fff" strokeWidth="4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function useDocumentTitle(title: string) {
   useEffect(() => { document.title = title ? `${title} · JiraKlone` : 'JiraKlone'; }, [title]);
 }
@@ -251,7 +267,7 @@ export function AuthFrame({ children, title }: { children: ReactNode; title: str
   return (
     <div className="tf-auth">
       <div className="tf-auth-art" aria-hidden="true">
-        <div className="tf-logo" style={{ padding: 0 }}><span className="tf-logo-mark">J</span>JiraKlone</div>
+        <div className="tf-logo" style={{ padding: 0 }}><LogoMark />JiraKlone</div>
         <div>
           <h2>Planificá, seguí y entregá el trabajo de tu equipo.</h2>
           <p>Workspaces, proyectos y tableros Kanban con roles, comentarios, labels y actividad en tiempo real.</p>
@@ -264,7 +280,7 @@ export function AuthFrame({ children, title }: { children: ReactNode; title: str
         {/* --sidebar-muted cae a ~3.7:1 sobre el degradé violeta */}
         <span style={{ color: 'var(--sidebar-text)', fontSize: 12 }}>Next.js · Express · Prisma · Supabase</span>
       </div>
-      <main className="tf-auth-form"><div className="tf-auth-box"><div className="tf-logo tf-auth-mobile-logo" style={{ padding: 0, color: 'var(--text)' }}><span className="tf-logo-mark">J</span>JiraKlone</div>{children}</div></main>
+      <main className="tf-auth-form"><div className="tf-auth-box"><div className="tf-logo tf-auth-mobile-logo" style={{ padding: 0, color: 'var(--text)' }}><LogoMark />JiraKlone</div>{children}</div></main>
     </div>
   );
 }

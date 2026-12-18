@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
-import { useDocumentTitle } from '../components/tf';
+import { LogoMark, useDocumentTitle } from '../components/tf';
 import { useAuthContext } from '../hooks/AuthContext';
 
 export default function Home() {
@@ -16,7 +16,7 @@ export default function Home() {
   return (
     <main className="tf-landing">
       <div>
-        <span className="tf-logo-mark" style={{ width: 48, height: 48, borderRadius: 14, fontSize: 22, margin: '0 auto' }}>J</span>
+        <span style={{ display: 'inline-block', marginBottom: 8 }}><LogoMark size={56} /></span>
         <h1>Gestión de proyectos ágil, sin fricción.</h1>
         <p>Workspaces, tableros Kanban, roles, comentarios y actividad del equipo en un solo lugar.</p>
         <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
